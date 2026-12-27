@@ -109,7 +109,7 @@ async fn detect(path: &str) -> Result<NcpKind, String> {
     let found = probe::probe_any(path, BAUD)
         .await
         .map_err(|error| format!("The coordinator at {path} cannot be reached: {error}"))?
-        .ok_or_else(|| format!("No Zigbee coordinator answered on {path}. Supported are Silicon Labs EmberZNet, Texas Instruments Z-Stack 3 and ConBee or RaspBee at {BAUD} baud."))?;
+        .ok_or_else(|| format!("No Zigbee coordinator answered on {path}. Supported are Silicon Labs EmberZNet 7.4 or later and Texas Instruments Z-Stack 3, on USB at {BAUD} baud."))?;
     if found.supported {
         Ok(found.kind)
     } else {
@@ -504,7 +504,12 @@ fn failure(error: HostError) -> Failure {
         HostError::DeliveryFailed(_) => "undelivered",
         HostError::Status { .. } => "refused",
         HostError::Invalid(_) => "invalid",
-        _ => "coordinator",
+        _ => {
+            return Failure {
+                code: "coordinator",
+                message: format!("The Zigbee coordinator failed: {error}. A command may still have been carried out."),
+            }
+        }
     };
     Failure {
         code,

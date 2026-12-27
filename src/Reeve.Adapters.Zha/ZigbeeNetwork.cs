@@ -43,6 +43,7 @@ internal sealed class ZigbeeNetwork(
     private readonly ConcurrentDictionary<string, byte> _removing = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<CommandOutcome>> _interviews = new();
     private readonly SemaphoreSlim _background = new(4, 4);
+    private readonly ConcurrentDictionary<Task, byte> _work = new();
     private readonly CancellationTokenSource _stopping = new();
     private long _sequence;
 
@@ -499,7 +500,19 @@ internal sealed class ZigbeeNetwork(
         if (_interviews.TryGetValue(ieee, out var waiting)) waiting.TrySetResult(outcome);
     }
 
-    private void RunInBackground(Known device, Func<Task> work) => _ = Task.Run(async () =>
+    internal async Task BackgroundWorkAsync()
+    {
+        while (!_work.IsEmpty) await Task.WhenAll(_work.Keys);
+    }
+
+    private void RunInBackground(Known device, Func<Task> work)
+    {
+        var running = Task.Run(() => AttemptAsync(device, work));
+        _work[running] = 0;
+        running.ContinueWith(finished => _work.TryRemove(finished, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task AttemptAsync(Known device, Func<Task> work)
     {
         try
         {
@@ -520,7 +533,7 @@ internal sealed class ZigbeeNetwork(
         {
             logger.LogError(ex, "Work for device {Ieee} failed", device.Ieee);
         }
-    });
+    }
 
     private static bool Serves(RadioDescription description, int endpoint, int cluster) =>
         description.Endpoints.Any(candidate => candidate.Id == endpoint && candidate.Inputs.Contains(cluster));

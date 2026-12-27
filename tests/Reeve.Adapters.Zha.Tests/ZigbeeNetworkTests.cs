@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Time.Testing;
 using Reeve.Adapters.Protocol;
 using Reeve.Adapters.Zha.Contracts;
 using Reeve.Adapters.Zha.TestSupport;
@@ -18,7 +17,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
     private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
 
     private readonly DirectoryInfo _data = Directory.CreateTempSubdirectory("zha-tests-");
-    private readonly FakeTimeProvider _time = new();
+    private readonly CountingTime _time;
     private readonly ZhaAdapterOptions _options = new() { InstanceId = "home" };
     private readonly ChangeSignal _changed = new();
     private readonly FakeRadio _radio;
@@ -27,6 +26,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
     public ZigbeeNetworkTests()
     {
+        _time = new CountingTime(_changed.Raise);
         _radio = new FakeRadio(_changed.Raise);
         _published = new RecordingPublisher(_changed.Raise);
         _network = Build();
@@ -57,11 +57,12 @@ public sealed class ZigbeeNetworkTests : IDisposable
     public async Task A_mains_device_that_fell_silent_is_asked_and_counts_as_offline_only_when_it_does_not_answer()
     {
         _network.Receive(Device(Lamp, sleepy: false, interviewed: false, ZhaClusters.OnOff));
-        await ReachableAsync(Lamp, true);
+        await _network.BackgroundWorkAsync();
 
         _time.Advance(ZigbeeNetwork.MainsSilence + OneMinute);
         _network.CheckSilentDevices();
-        await _changed.UntilAsync(() => _radio.Reads(Lamp, ZhaClusters.Basic) == 1, "the question");
+        await _network.BackgroundWorkAsync();
+        _radio.Reads(Lamp, ZhaClusters.Basic).Should().Be(1);
         _published.Flag(Lamp, ZhaTelemetryKeys.Reachable).Should().BeTrue();
 
         _radio.Silent.TryAdd(Lamp, 0);
@@ -77,15 +78,17 @@ public sealed class ZigbeeNetworkTests : IDisposable
     public async Task A_silent_device_is_not_asked_again_before_the_pause_has_passed()
     {
         _network.Receive(Device(Lamp, sleepy: false, interviewed: false, ZhaClusters.OnOff));
-        await ReachableAsync(Lamp, true);
+        await _network.BackgroundWorkAsync();
         _radio.Silent.TryAdd(Lamp, 0);
         _time.Advance(ZigbeeNetwork.MainsSilence + OneMinute);
 
         _network.CheckSilentDevices();
-        await ReachableAsync(Lamp, false);
+        await _network.BackgroundWorkAsync();
+        _published.Flag(Lamp, ZhaTelemetryKeys.Reachable).Should().BeFalse();
         _network.CheckSilentDevices();
         _time.Advance(OneMinute);
         _network.CheckSilentDevices();
+        await _network.BackgroundWorkAsync();
 
         _radio.Reads(Lamp, ZhaClusters.Basic).Should().Be(1);
     }
@@ -114,13 +117,14 @@ public sealed class ZigbeeNetworkTests : IDisposable
     {
         _radio.Silent.TryAdd(Meter, 0);
         _network.Receive(Device(Meter, sleepy: false, interviewed: true, ZhaClusters.Metering));
-        await _changed.UntilAsync(() => _radio.Reads(Meter, ZhaClusters.Metering) >= 2, "the first question about the scale and the state");
+        await _network.BackgroundWorkAsync();
         _published.Device(Meter).Traits.Should().BeEmpty();
 
         _radio.Silent.Clear();
         _radio.Answers[(Meter, ZhaClusters.Metering)] = new Dictionary<int, double?> { [0x0301] = 1, [0x0302] = 3600 };
         var asked = _radio.Reads(Meter, ZhaClusters.Metering);
         _network.Receive(new RadioSeen(Meter));
+        await _network.BackgroundWorkAsync();
         _radio.Reads(Meter, ZhaClusters.Metering).Should().Be(asked, "the pause has not passed");
         _time.Advance(ZigbeeNetwork.RetryPause + OneMinute);
         _network.Receive(new RadioSeen(Meter));
@@ -266,13 +270,9 @@ public sealed class ZigbeeNetworkTests : IDisposable
     {
         _network.Receive(Tuya("_TZE200_aqnazj70"));
         var command = _network.SendAsync(SwitchOn(1), CancellationToken.None);
-        await _changed.UntilAsync(() => _radio.Sent(0x00).Count == 1, "the command");
+        await _changed.UntilAsync(() => _time.Timers == 1, "the wait for the confirmation");
 
-        await _changed.UntilAsync(() =>
-        {
-            _time.Advance(ZigbeeNetwork.ConfirmationWait);
-            return command.IsCompleted;
-        }, "the failure");
+        _time.Advance(ZigbeeNetwork.ConfirmationWait);
 
         (await command).ErrorCode.Should().Be(ZhaErrorCodes.DeviceTimeout);
     }
@@ -284,12 +284,12 @@ public sealed class ZigbeeNetworkTests : IDisposable
     public async Task A_tuya_device_is_asked_for_its_datapoints_unless_it_sleeps_and_needs_no_question(string manufacturer, bool sleepy, bool asked)
     {
         _network.Receive(Tuya(manufacturer, sleepy));
-        await _changed.UntilAsync(() => _radio.Reads(Lamp, ZhaClusters.Basic) == 1, "the introduction");
         _network.Receive(TuyaFrame(0x25, "0007"));
-        await SentAsync(0x25, "000701");
+        await _network.BackgroundWorkAsync();
 
-        if (asked) await SentAsync(0x03, "");
-        else _radio.Sent(0x03).Should().BeEmpty();
+        _radio.Reads(Lamp, ZhaClusters.Basic).Should().Be(1);
+        _radio.Sent(0x25).Should().Equal("000701");
+        _radio.Sent(0x03).Should().HaveCount(asked ? 1 : 0);
     }
 
     [Fact]

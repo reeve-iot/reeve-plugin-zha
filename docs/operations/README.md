@@ -62,9 +62,9 @@ nobody listens.
 ### Tuya devices
 
 Many Tuya devices report the model `TS0601` and speak a protocol of their own, in which every function is a numbered
-datapoint. Reeve recognises them by their manufacturer name, such as `_TZE200_bvu2wnxz`, in the
-[table of Tuya models](../../src/Reeve.Adapters.Zha.Contracts/tuya-models.json). A battery device shows its state when it
-reports next. For a name that is not in the table, the adapter's log lists each datapoint with its number, type and
+datapoint. Reeve recognises them by their manufacturer name, such as `_TZE200_bvu2wnxz`, in the list
+of [supported models](../../src/Reeve.Adapters.Zha.Contracts/tuya-models.json). A battery device shows its state when it
+reports next. For a name that is not in the list, the adapter's log lists each datapoint with its number, type and
 value; [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-tuya-model) describes how to add a model with them.
 
 To pair a device again that Reeve knows already, reset it and use the same action. It keeps its identity.
@@ -112,6 +112,8 @@ If `devices.json` is empty, the adapter refuses to start and says so, instead of
 | `The network key is not 32 hexadecimal characters` | Enter the key again. |
 | `The device did not confirm the command in time` | The device has no power, is out of range, or sleeps. |
 | Power or energy is missing | The device has not told its scale yet. The adapter asks again when it next hears the device, after 5 minutes at the earliest. |
+| `The Zigbee coordinator failed` during a command | The connection to the coordinator broke. Check in Reeve whether the device carried the command out. |
+| The coordinator in the network is lost and comes back again and again | Another program is connected to it. Stop that program. |
 | Many devices are lost at once | USB 3 ports and drives disturb Zigbee. Put the coordinator on an extension cable. |
 
 The adapter's log holds the messages of the radio process with the prefix `zigbee-radio:`.

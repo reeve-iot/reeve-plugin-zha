@@ -50,9 +50,8 @@ The solution holds the first two. The simulator suite builds `zigbee-radio` firs
 
 ### Simulated coordinator
 
-`Simulator/coordinator.py` plays a coordinator on a pseudo-terminal or a TCP port, written without code of the library:
-`znp.py` a Z-Stack 3 coordinator from the public protocol, `ezsp.py` an EmberZNet one with the frame layouts of
-zigbee-herdsman's driver. `devices.py` and `Simulator/network.json` hold the devices, which both share. The coordinator
+`Simulator/coordinator.py` plays a coordinator on a pseudo-terminal or a TCP port, without code of the library.
+[Its documentation](tests/Reeve.Adapters.Zha.SimulatorTests/Simulator/README.md) names the source of each protocol. The coordinator
 keeps its memory in a file, so it survives a restart. After a program ends, a pseudo-terminal keeps its exclusive lock;
 the simulator therefore lifts that lock all the time. Tests instruct it over a local TCP port: set a value and report
 it, send a command, fall silent, refuse, join, leave. `Simulator/check.py` checks the simulator alone.

@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Threading.Channels;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Time.Testing;
 using Reeve.Adapters.Zha.TestSupport;
 using Xunit;
 
@@ -154,21 +153,6 @@ public sealed class RadioLinkTests : IAsyncLifetime
         _processes.Started.Should().BeEmpty();
         link.Status.Should().Match<RadioStatus>(status => !status.Ready && status.Error!.Contains("network key"));
         link.Status!.Error.Should().NotContain(key.Length > 0 ? key : "\0");
-    }
-
-    private sealed class CountingTime(Action changed) : FakeTimeProvider
-    {
-        private int _timers;
-
-        public int Timers => Volatile.Read(ref _timers);
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = base.CreateTimer(callback, state, dueTime, period);
-            Interlocked.Increment(ref _timers);
-            changed();
-            return timer;
-        }
     }
 
     private sealed class FakeProcesses(Action changed) : IRadioProcessFactory

@@ -57,6 +57,10 @@ class ZStackCoordinator(Network):
         handler = {SYS: self.system, AF: self.application, ZDO: self.zdo, UTIL: self.util, APP: self.commission}
         handler[subsystem](command, data)
 
+    def restart(self):
+        self.buffer = b""
+        self.reset()
+
     def reset(self):
         options = self.nv.get(0x0003, b"\x00")[0]
         if options:

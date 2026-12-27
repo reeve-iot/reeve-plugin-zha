@@ -34,15 +34,45 @@ def serial_port(coordinator):
     return os.ttyname(secondary), release_closed_port(secondary)
 
 
-async def network_port(coordinator):
-    async def connected(reader, writer):
-        coordinator.write = writer.write
+class NetworkPort:
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+        self.client = None
+        self.cutting = False
+
+    async def open(self):
+        server = await asyncio.start_server(self.connected, "127.0.0.1", 0)
+        return f"127.0.0.1:{server.sockets[0].getsockname()[1]}", server.serve_forever()
+
+    async def connected(self, reader, writer):
+        self.disconnect()
+        self.client = writer
+        self.coordinator.write = self.write
         while data := await reader.read(4096):
-            coordinator.feed(data)
+            if self.client is writer:
+                self.coordinator.feed(data)
         writer.close()
 
-    server = await asyncio.start_server(connected, "127.0.0.1", 0)
-    return f"127.0.0.1:{server.sockets[0].getsockname()[1]}", server.serve_forever()
+    def write(self, data):
+        if self.cutting:
+            self.cutting = False
+            self.client.write(data[:len(data) // 2])
+            self.disconnect()
+        else:
+            self.client.write(data)
+
+    def disconnect(self):
+        self.coordinator.write = None
+        if self.client:
+            self.client.close()
+
+    def control(self, action):
+        if action == "cut":
+            self.cutting = True
+        else:
+            self.disconnect()
+            self.coordinator.restart()
+        return {"ok": True}
 
 
 async def main():
@@ -55,13 +85,19 @@ async def main():
     with open(options.devices) as file:
         devices = [Device(spec) for spec in json.load(file)]
     coordinator = COORDINATORS[options.coordinator](devices, options.storage)
-    port, serving = await network_port(coordinator) if options.network else serial_port(coordinator)
+    network = NetworkPort(coordinator)
+    port, serving = await network.open() if options.network else serial_port(coordinator)
+
+    async def answer(request):
+        if request["action"] == "time":
+            return await coordinator.ask_time(request)
+        if request["action"] in ("cut", "restart"):
+            return network.control(request["action"])
+        return coordinator.control(request)
 
     async def control(reader, writer):
         while line := await reader.readline():
-            request = json.loads(line)
-            answer = await coordinator.ask_time(request) if request["action"] == "time" else coordinator.control(request)
-            writer.write(json.dumps(answer).encode() + b"\n")
+            writer.write(json.dumps(await answer(json.loads(line))).encode() + b"\n")
             await writer.drain()
         writer.close()
 

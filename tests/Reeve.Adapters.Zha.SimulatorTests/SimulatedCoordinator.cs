@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -60,6 +61,17 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
         AskAsync(new { action = "send", ieee, cluster = cluster.ToString("x4"), command, body, server });
 
     public Task SilenceAsync(string ieee, bool value) => AskAsync(new { action = "silent", ieee, value });
+
+    public Task CutConnectionInTheNextFrameAsync() => AskAsync(new { action = "cut" });
+
+    public Task RestartAsync() => AskAsync(new { action = "restart" });
+
+    public async Task<TcpClient> ConnectAnotherClientAsync()
+    {
+        var client = new TcpClient();
+        await client.ConnectAsync(IPEndPoint.Parse(Port));
+        return client;
+    }
 
     public Task DamageAsync(int frames) => AskAsync(new { action = "damage", frames });
 

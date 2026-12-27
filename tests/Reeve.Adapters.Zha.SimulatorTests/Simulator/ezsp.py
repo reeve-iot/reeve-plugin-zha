@@ -186,6 +186,7 @@ class EmberCoordinator(Network):
     def restart(self):
         self.running = False
         self.permit = False
+        self.latest = 0
         self.negotiated = False
         self.security = None
         self.endpoints = {}
@@ -198,6 +199,7 @@ class EmberCoordinator(Network):
         self.link.feed(data)
 
     def receive(self, frame):
+        self.latest = frame[0]
         if len(frame) == 4 and frame[1:3] == b"\x00\x00":
             self.link.send(bytes([frame[0], 0x80, 0x00]) + self.version_report())
             self.negotiated = frame[3] == self.version
@@ -221,7 +223,7 @@ class EmberCoordinator(Network):
                 action()
 
     def callback(self, identifier, data):
-        self.link.send(bytes([0, 0x90, 0x01]) + u16(identifier) + data)
+        self.link.send(bytes([self.latest, 0x90, 0x01]) + u16(identifier) + data)
 
     def version_report(self):
         major, minor, patch = self.release
@@ -247,7 +249,7 @@ class EmberCoordinator(Network):
 
     def set_manufacturer_code(self, reader):
         reader.take(2)
-        return b""
+        return b"" if self.version < FIRST_SL_STATUS_VERSION else u32(OK)
 
     def network_init(self, reader):
         reader.take(2)

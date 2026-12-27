@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           dotnet build tests/Reeve.Adapters.Zha.SimulatorTests -c Release
-          for simulated in "z-stack serial" "ember-7 serial" "ember-8 network"; do
+          for simulated in "z-stack serial" "z-stack network" "ember-7 serial" "ember-8 network"; do
             read -r ZHA_SIMULATED_COORDINATOR ZHA_SIMULATED_CONNECTION <<< "$simulated"
             export ZHA_SIMULATED_COORDINATOR ZHA_SIMULATED_CONNECTION
             echo "::group::$simulated"

@@ -47,6 +47,47 @@ public sealed class RestartTests : OwnSimulation
         Simulation.Sink.Discovered.GroupBy(device => device.SourceId).ToDictionary(group => group.Key, group => group.Last().GetType());
 }
 
+public sealed class ConnectionTests : OwnSimulation
+{
+    [Fact]
+    public async Task A_command_whose_answer_breaks_off_with_the_connection_fails_and_the_network_comes_back()
+    {
+        Assert.SkipUnless(SimulatedCoordinator.IsInTheNetwork, "a serial line does not break off");
+        await Simulation.Coordinator.CutConnectionInTheNextFrameAsync();
+
+        await FluentActions.Awaiting(() => SwitchPlugAsync(true)).Should().ThrowAsync<InvalidOperationException>().WithMessage("*Zigbee coordinator*");
+
+        await RecoverAsync();
+    }
+
+    [Fact]
+    public async Task A_coordinator_that_restarts_resumes_its_network()
+    {
+        Assert.SkipUnless(SimulatedCoordinator.IsInTheNetwork, "a serial line does not break off");
+        await Simulation.Coordinator.RestartAsync();
+
+        await RecoverAsync();
+    }
+
+    [Fact]
+    public async Task Another_client_at_the_coordinator_is_noticed_and_the_network_is_taken_back()
+    {
+        Assert.SkipUnless(SimulatedCoordinator.IsInTheNetwork, "a serial port has one user");
+        using var intruder = await Simulation.Coordinator.ConnectAnotherClientAsync();
+
+        await RecoverAsync();
+    }
+
+    private async Task RecoverAsync()
+    {
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy);
+        await Simulation.HealthAsync(PluginHealthStatus.Healthy);
+        await SwitchPlugAsync(false);
+        await SwitchPlugAsync(true);
+        await Simulation.StateAsync<OutletDevice>(Devices.Plug, plug => plug.Channels.Single().IsOn);
+    }
+}
+
 public sealed class SilentDeviceTests : OwnSimulation
 {
     [Fact]
