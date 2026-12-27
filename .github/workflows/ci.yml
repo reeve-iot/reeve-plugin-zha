@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_VERSION: 11.0.x
+  PLUGINDEV_VERSION: 1.16.0
+
+jobs:
+  test:
+    name: Build, test and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - run: dotnet build ReevePluginZha.slnx -c Release
+      - run: dotnet test ReevePluginZha.slnx -c Release --no-build --verbosity minimal
+      - name: Test the OS package notices generator
+        run: sh tools/third-party-notices/test-os-packages.sh
+      - name: Test the Rust package notices generator
+        run: python3 tools/third-party-notices/test_cargo_notices.py
+      - name: Pack and validate the plugin without a signature
+        run: |
+          set -euo pipefail
+          dotnet tool install Reeve.PluginDev --version "$PLUGINDEV_VERSION" --tool-path "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/reeve-plugindev" pack \
+            --project src/Reeve.Plugins.Zha/Reeve.Plugins.Zha.csproj \
+            --manifest reeve-plugin.json --out "$RUNNER_TEMP/pack-out" \
+            --version 0.0.0-ci --unsigned
+          mkdir -p "$RUNNER_TEMP/layer"
+          tar -xf "$RUNNER_TEMP/pack-out/layer.tar" -C "$RUNNER_TEMP/layer"
+          "$RUNNER_TEMP/tools/reeve-plugindev" validate --manifest "$RUNNER_TEMP/pack-out/reeve-plugin.json" \
+            --dll "$(find "$RUNNER_TEMP/layer" -name Reeve.Plugins.Zha.dll | head -n 1)"
+
+  radio:
+    name: Build and test the radio process
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: src/zigbee-radio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  adapter-image:
+    name: Build and prove the adapter image (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Reeve.Adapters.Zha/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          provenance: false
+          sbom: false
+          load: true
+          tags: zha-adapter:ci
+          cache-from: type=gha,scope=zha-adapter-${{ matrix.arch }}
+          cache-to: type=gha,scope=zha-adapter-${{ matrix.arch }},mode=max
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Run the plugin and the image against a simulated Zigbee network
+        env:
+          ZHA_ADAPTER_IMAGE: zha-adapter:ci
+        run: dotnet test tests/Reeve.Adapters.Zha.SimulatorTests -c Release --verbosity minimal

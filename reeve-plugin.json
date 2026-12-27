@@ -1,0 +1,150 @@
+{
+  "pluginTypeId": "zha",
+  "displayName": "Zigbee (ZHA)",
+  "description": "Pair and control Zigbee devices from Reeve with a USB Zigbee coordinator, without MQTT. Experimental.",
+  "version": "REPLACED_BY_CI",
+  "dllAssetName": "Reeve.Plugins.Zha.dll",
+  "sha256": "REPLACED_BY_CI",
+  "capabilities": [
+    "input"
+  ],
+  "minSdkVersion": "1.16.0",
+  "permissions": [
+    {
+      "code": "workloads.deploy",
+      "required": true
+    },
+    {
+      "code": "workloads.command",
+      "required": true
+    }
+  ],
+  "deployment": {
+    "schemaVersion": 1,
+    "workloads": [
+      {
+        "id": "zha-adapter",
+        "displayName": "Zigbee adapter",
+        "image": {
+          "ref": "ghcr.io/reeve-iot/reeve-plugin-zha/zha-adapter",
+          "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ]
+        },
+        "kind": "single-node",
+        "resources": {
+          "requests": {
+            "cpu": "50m",
+            "memory": "128Mi"
+          },
+          "limits": {
+            "memory": "256Mi"
+          }
+        },
+        "privileges": {
+          "runAsRoot": true,
+          "devices": [
+            {
+              "parameter": "serialPort"
+            }
+          ]
+        },
+        "volumes": [
+          {
+            "id": "data",
+            "mountPath": "/var/lib/zha",
+            "size": "64Mi",
+            "criticality": "recoverable",
+            "description": "The list of Zigbee devices. Losing it leaves the network intact, but every device must be paired again to appear in Reeve.",
+            "accessMode": "rwo"
+          }
+        ],
+        "health": {
+          "mode": "adapter-session",
+          "heartbeatSeconds": 30
+        },
+        "extensions": {
+          "reeve": {
+            "protocol": {
+              "version": "1",
+              "minSupported": "1"
+            }
+          }
+        },
+        "hostRequirements": [
+          {
+            "kind": "udev-serial",
+            "description": "Zigbee coordinator at a stable /dev/serial/by-id path"
+          }
+        ],
+        "env": [
+          {
+            "name": "REEVE_GATEWAY_URL",
+            "from": "bootstrap:gatewayUrl"
+          },
+          {
+            "name": "REEVE_WORKLOAD_TOKEN",
+            "from": "bootstrap:workloadToken"
+          },
+          {
+            "name": "REEVE_INSTANCE_ID",
+            "from": "bootstrap:instanceId"
+          },
+          {
+            "name": "REEVE_SPEC_HASH",
+            "from": "bootstrap:specHash"
+          },
+          {
+            "name": "Zha__SerialPort",
+            "from": "parameter:serialPort"
+          },
+          {
+            "name": "Zha__NetworkKey",
+            "from": "parameter:networkKey"
+          },
+          {
+            "name": "Zha__Channel",
+            "from": "parameter:channel"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "nodeSelector",
+            "type": "nodeSelector",
+            "displayName": "Zigbee node",
+            "description": "Node that holds the Zigbee USB coordinator, as key=value (for example reeve-iot.dev/has-zigbee-radio=true or kubernetes.io/hostname=worker02). The adapter mounts the serial device, so it must run on that node.",
+            "required": false,
+            "default": "reeve-iot.dev/has-zigbee-radio=true"
+          },
+          {
+            "name": "serialPort",
+            "type": "devicePath",
+            "displayName": "Serial port",
+            "description": "Path to the Zigbee coordinator (USB stick), under /dev.",
+            "required": true,
+            "hint": "e.g. /dev/serial/by-id/usb-ITead_Sonoff_Zigbee..."
+          },
+          {
+            "name": "networkKey",
+            "type": "password",
+            "displayName": "Network key",
+            "description": "32 random hexadecimal characters. They name and protect the Zigbee network. Keep a copy: without them the network cannot be opened again.",
+            "required": true,
+            "section": "Zigbee network"
+          },
+          {
+            "name": "channel",
+            "type": "integer",
+            "displayName": "Channel",
+            "description": "Zigbee channel from 11 to 26, used when the network is formed. Changing it later has no effect.",
+            "required": false,
+            "default": 15,
+            "section": "Zigbee network"
+          }
+        ]
+      }
+    ]
+  }
+}
