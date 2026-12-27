@@ -1,0 +1,72 @@
+# Contributing
+
+## Building
+
+You need the .NET 11 SDK, and Rust through `rustup`, which takes the version from
+`src/zigbee-radio/rust-toolchain.toml`.
+
+```bash
+dotnet build ReevePluginZha.slnx -c Release
+cargo build --release --locked --manifest-path src/zigbee-radio/Cargo.toml
+```
+
+The version of the Reeve SDK is `ReeveSdkVersion` in `Directory.Build.props`. A host refuses a plugin built against a
+newer SDK than its own. When you move it, set `minSdkVersion` in `reeve-plugin.json` and `PLUGINDEV_VERSION` in both
+workflows to the same version.
+
+`reeve-plugin.json` and the code agree on the names `zha`, `Reeve.Plugins.Zha.dll` and `zha-adapter`.
+
+The Zigbee crates are pinned to exact versions, and `Cargo.lock` is committed. Move them by hand: read the changes of
+the library, then run the simulator suite.
+
+### Adapter image
+
+```bash
+docker buildx build -f src/Reeve.Adapters.Zha/Dockerfile --load -t zha-adapter:dev .
+```
+
+The image build writes the licence notices and fails when a package's licence is not permitted or carries no text; see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+### Plugin package
+
+```bash
+dotnet tool install Reeve.PluginDev --version 1.16.0 --tool-path .reeve-tools
+.reeve-tools/reeve-plugindev pack --project src/Reeve.Plugins.Zha/Reeve.Plugins.Zha.csproj \
+  --manifest reeve-plugin.json --out pack-out --version 0.0.0-dev --unsigned
+```
+
+## Testing
+
+| Suite | What it covers | Needs |
+|---|---|---|
+| `Reeve.Plugins.Zha.Tests` | Mapping, commands, ingest, replicas | .NET |
+| `Reeve.Adapters.Zha.Tests` | Supervision, availability, pairing, traits, with fake time | .NET |
+| `cargo test` in `src/zigbee-radio` | Values, network identity, device list | Rust |
+| `Reeve.Adapters.Zha.SimulatorTests` | The whole chain from the plugin to a simulated coordinator | .NET, Rust, Python 3, Linux |
+| `tools/third-party-notices` | The notices generators | sh, Python 3 |
+
+The solution holds the first two. The simulator suite builds `zigbee-radio` first.
+
+### Simulated coordinator
+
+`Simulator/coordinator.py` plays a Z-Stack 3 coordinator on a pseudo-terminal, written from the public protocol and
+without code of the library. `Simulator/network.json` describes its devices. The coordinator keeps its memory in a file,
+so a test can restart the adapter. Tests instruct it over a local TCP port: set a value and report it, send a command,
+fall silent, refuse, join, leave. `Simulator/check.py` checks the simulator alone.
+
+To test an image, name it in `ZHA_ADAPTER_IMAGE`:
+
+```bash
+ZHA_ADAPTER_IMAGE=zha-adapter:dev dotnet test tests/Reeve.Adapters.Zha.SimulatorTests -c Release
+```
+
+## Releasing
+
+1. Move the changes under a new heading `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`.
+2. Push the tag `vX.Y.Z` on a commit of `main`.
+
+The Release workflow runs CI, builds the image for `linux/amd64` and `linux/arm64`, packs and signs the plugin, publishes
+both to ghcr.io and creates the GitHub Release. It needs the environment `release` with the secret
+`REEVE_PLUGIN_SIGNING_KEY`. Packages that ghcr.io creates on a first push are private, so on the first release the
+anonymous pull check fails: make both packages public and run the failed job again.

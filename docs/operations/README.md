@@ -1,0 +1,101 @@
+# Operations
+
+## Installing
+
+1. Put the coordinator into a node and find its path under `/dev/serial/by-id/`. Paths such as `/dev/ttyUSB0` can change
+   when devices are plugged in.
+2. Label the node, for example `reeve-iot.dev/has-zigbee-radio=true`.
+3. Create a network key and keep a copy of it in a safe place:
+
+   ```bash
+   openssl rand -hex 16
+   ```
+
+4. Install the plugin, create an instance and deploy its workload **Zigbee adapter** with these parameters:
+
+| Parameter | Required | Default | Meaning |
+|---|---|---|---|
+| `nodeSelector` | no | `reeve-iot.dev/has-zigbee-radio=true` | The node that holds the coordinator. |
+| `serialPort` | yes | none | The coordinator's path under `/dev`. |
+| `networkKey` | yes | none | 32 hexadecimal characters. Reeve stores it as a password. |
+| `channel` | no | `15` | Zigbee channel from 11 to 26, used when the network is formed. |
+
+The adapter finds out by itself which kind of coordinator is on the port, always at 115200 baud. This takes a few
+seconds at every start. The health of the plugin instance shows whether the coordinator runs, and if not, why.
+
+The adapter runs as root because it opens the serial device.
+
+## The network key
+
+The key names and protects the network. The adapter derives the network's identity from it, so the same key always opens
+the same network, also after the adapter's volume is lost.
+
+- With an empty coordinator, the adapter forms a new network.
+- With a coordinator that runs the network of this key, it continues that network.
+- With a coordinator that runs any other network, it changes nothing and reports the network it found. This protects a
+  network of Zigbee2MQTT, ZHA or deCONZ from being erased. To use such a coordinator here, reset it with its own tool
+  first; its devices must then be paired again.
+
+Changing the key is therefore the same as starting a new network. Trivial and well-known keys are refused.
+
+Only one program can use a coordinator at a time. Stop any other one before you deploy the adapter.
+
+## Pairing a device
+
+1. Choose **Add a Zigbee device** and how long the network stays open. If the device has an install code printed on it,
+   enter the code and the IEEE address next to it.
+2. Put the device into pairing mode as its manual describes. Keep a battery device awake by pressing its button until
+   the action ends.
+3. The device appears in Reeve when it has answered every question. The network closes as soon as the first device has
+   been paired, when you cancel, and at the latest when the time has passed.
+
+A device that joined but fell asleep before it had answered appears later, once it answers. Devices older than Zigbee
+3.0 are accepted; they receive the network key protected only by a key that is publicly known, so pair them where
+nobody listens.
+
+To pair a device again that Reeve knows already, reset it and use the same action. It keeps its identity.
+
+## Removing a device
+
+**Remove a Zigbee device** tells the device to leave and removes it from Reeve. Wake a battery device just before. If the
+device is broken or gone, choose to remove it even if it does not answer. A device removed that way still holds the
+network key; if somebody could use it, start a new network with a new key.
+
+A device that leaves by itself, for example because it was reset, becomes unavailable in Reeve but is not deleted.
+
+## Availability
+
+- A mains-powered device that has been silent for 15 minutes is asked for a sign of life. It counts as offline when it
+  does not answer, and is asked again every 5 minutes or more.
+- A battery device is never asked. It counts as offline after 25 hours without a word, because it may report its battery
+  only every 17 hours. Until it first speaks after a restart of the adapter, Reeve is told nothing about it.
+- When the coordinator is lost, every device is offline.
+
+## Data and backup
+
+The volume `data` holds `devices.json`, the list of devices, `devices.previous.json`, its copy from the last start, and
+`traits.json`, scales and abilities the devices reported. None of them holds a key.
+
+| Lost | Consequence |
+|---|---|
+| The adapter, or an update of it | None. |
+| The volume `data` | The network continues, but the adapter does not know its devices. Pair each of them again; they keep their identity. |
+| The coordinator, or its memory | The network is gone. **There is no backup of a coordinator.** Every device must be paired again. |
+| The network key | The adapter cannot open the network any more. |
+
+If `devices.json` is empty, the adapter refuses to start and says so, instead of forgetting every device. Copy
+`devices.previous.json` over it.
+
+## Problems
+
+| Health or message | Cause and remedy |
+|---|---|
+| `No Zigbee coordinator answered` | Wrong port, unsupported firmware, or another program uses the port. |
+| `The coordinator's firmware is not supported` | Update the firmware of the coordinator. |
+| `The coordinator already runs another Zigbee network` | See [the network key](#the-network-key). |
+| `The network key is not 32 hexadecimal characters` | Enter the key again. |
+| `The device did not confirm the command in time` | The device has no power, is out of range, or sleeps. |
+| Power or energy is missing | The device has not told its scale yet. The adapter asks again when it next hears the device, after 5 minutes at the earliest. |
+| Many devices are lost at once | USB 3 ports and drives disturb Zigbee. Put the coordinator on an extension cable. |
+
+The adapter's log holds the messages of the radio process with the prefix `zigbee-radio:`.
