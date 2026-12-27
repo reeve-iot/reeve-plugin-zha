@@ -29,8 +29,10 @@ public static class Devices
     public const string Thermostat = "00158d0000000007";
     public const string Remote = "00158d0000000008";
     public const string Latecomer = "00158d0000000009";
+    public const string TuyaThermostat = "00158d000000000a";
+    public const string TuyaSwitch = "00158d000000000b";
 
-    public const int InTheFirstPairing = 8;
+    public const int InTheFirstPairing = 10;
 }
 
 public sealed class ZigbeeSimulation : IAsyncLifetime

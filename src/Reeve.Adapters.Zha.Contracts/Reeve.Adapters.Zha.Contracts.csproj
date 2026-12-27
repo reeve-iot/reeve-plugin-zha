@@ -1,3 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <EmbeddedResource Include="tuya-models.json" LogicalName="tuya-models.json" />
+  </ItemGroup>
+
 </Project>

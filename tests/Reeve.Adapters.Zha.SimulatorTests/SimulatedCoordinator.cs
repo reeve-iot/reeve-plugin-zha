@@ -54,6 +54,8 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
     public Task SetAsync(string ieee, int cluster, int attribute, long value) =>
         AskAsync(new { action = "set", ieee, cluster = cluster.ToString("x4"), attribute = attribute.ToString("x4"), value });
 
+    public Task SetDatapointAsync(string ieee, int number, int value) => AskAsync(new { action = "datapoint", ieee, number, value });
+
     public Task SendAsync(string ieee, int cluster, int command, string body = "", bool server = false) =>
         AskAsync(new { action = "send", ieee, cluster = cluster.ToString("x4"), command, body, server });
 
@@ -65,6 +67,9 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
 
     public async Task<JsonNode> DeviceAsync(string ieee) =>
         (await AskAsync(new { action = "state" }))["devices"]!.AsArray().Single(device => (string)device!["ieee"]! == ieee)!;
+
+    public async Task<string> AskTimeAsync(string ieee) =>
+        (string)(await AskAsync(new { action = "time", ieee }).WaitAsync(TimeSpan.FromSeconds(20)))["time"]!;
 
     public async Task<bool> IsOpenAsync() => (bool)(await AskAsync(new { action = "state" }))["permit"]!;
 

@@ -1,3 +1,4 @@
+mod frames;
 mod network;
 mod protocol;
 mod store;
@@ -13,7 +14,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use zigbee_host::port::{self, FlowControl};
 use zigbee_host::{
     install_code, probe, Adapter, AnyAdapter, Device, Host, HostConfig, HostError, HostEvent,
-    NcpKind, StartMode, StartOutcome,
+    NcpKind, RawZcl, StartMode, StartOutcome, HOST_ENDPOINT,
 };
 use zigbee_primitives::Ieee;
 use zigbee_zcl::defs::FieldKind;
@@ -144,7 +145,20 @@ async fn serve(
         tokio::select! {
             event = received.recv() => match event {
                 Some(HostEvent::AdapterFailed { reason }) => return Err(format!("The coordinator stopped answering: {reason}.")),
-                Some(HostEvent::Frame { frame, .. }) => vendor_frame = is_vendor_specific(&frame),
+                Some(HostEvent::Frame { ieee, link, frame }) => {
+                    vendor_frame = is_vendor_specific(&frame);
+                    if frames::FORWARDED.contains(&link.cluster) {
+                        if let Some((command, payload)) = frames::cluster_command(&frame) {
+                            let _ = events.send(Event::Frame {
+                                ieee: ieee.to_string(),
+                                endpoint: link.source_endpoint,
+                                cluster: link.cluster,
+                                command,
+                                payload: frames::to_hex(payload),
+                            });
+                        }
+                    }
+                }
                 Some(HostEvent::Attributes { .. } | HostEvent::Command { .. }) if vendor_frame => {}
                 Some(event) => forward(host, event, events),
                 None => return Err("The coordinator connection ended.".into()),
@@ -392,6 +406,28 @@ async fn perform(host: &Coordinator, operation: Operation) -> Result<Option<Numb
             return Ok(Some(numbers(records.iter().filter_map(|record| {
                 record.value.as_ref().map(|value| (record.attribute, value))
             }))));
+        }
+        Operation::Send {
+            ieee,
+            endpoint,
+            cluster,
+            command,
+            payload,
+        } => {
+            let payload = frames::from_hex(&payload)
+                .ok_or_else(|| invalid("the payload is not hexadecimal"))?;
+            let request = RawZcl {
+                endpoint,
+                cluster,
+                frame: frames::to_server(command, &payload),
+                profile: None,
+                source_endpoint: HOST_ENDPOINT,
+                response: false,
+                timeout: None,
+            };
+            host.zcl_raw(address(&ieee)?, request)
+                .await
+                .map_err(failure)?;
         }
         Operation::Interview { ieee } => host.reinterview(address(&ieee)?).map_err(failure)?,
         Operation::Remove { ieee, force } => {

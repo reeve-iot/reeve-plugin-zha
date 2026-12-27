@@ -72,6 +72,32 @@ To test an image, name it in `ZHA_ADAPTER_IMAGE`:
 ZHA_ADAPTER_IMAGE=zha-adapter:dev dotnet test tests/Reeve.Adapters.Zha.SimulatorTests -c Release
 ```
 
+## Adding a Tuya model
+
+A model is an entry in `src/Reeve.Adapters.Zha.Contracts/tuya-models.json`, without code. If the datapoints are the same as
+those of an existing entry, add the manufacturer name there. Otherwise add an entry:
+
+| Field | Meaning |
+|---|---|
+| `name`, `origin` | What the device is, and where the knowledge comes from: the definition in zigbee-herdsman-converters, or `measured` |
+| `type` | A device type of Reeve: `Climate`, `Light`, `Switch`, `Outlet`, `Cover`, `Valve`, `Sensor`, `SmokeCoDetector`, `GasDetector` |
+| `manufacturers` | The manufacturer names, each in one entry only |
+| `clock` | `1970` or `2000`, the year from which the device counts time; without it, its question for the time stays unanswered |
+| `query` | `true` if a battery device reports only after it was asked |
+
+| Field of a datapoint | Meaning |
+|---|---|
+| `dp`, `type` | Number and type: `bool`, `value`, `enum`, `bitmap` or `raw` |
+| `reading` | A reading of `ZhaReadings`, or `cover_action`. With several datapoints for one reading, the first that has a value counts |
+| `write` | `true` if commands set it |
+| `divide`, `invert` | The reading is the raw value divided by this, and counted down from 100 |
+| `values` | Raw values for each word: `off`, `auto`, `cool`, `heat`, `idle`, `open`, `stop`, `close`, or `yes` for a flag. A command sends the first |
+| `channel` | The number of the gang, from 1 |
+| `offset`, `length` | The bytes of a raw datapoint that hold the number, high byte first |
+
+Take knowledge only from a source whose licence permits it, such as zigbee-herdsman-converters (MIT). Do not take it from
+zigpy, Zigbee2MQTT itself or other projects under the GPL.
+
 ## Releasing
 
 1. Move the changes under a new heading `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`.

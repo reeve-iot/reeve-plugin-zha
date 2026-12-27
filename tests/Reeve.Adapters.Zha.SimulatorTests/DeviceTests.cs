@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using AwesomeAssertions;
 using Reeve.Contracts;
 using Reeve.Contracts.Devices.Canonical;
@@ -55,6 +56,34 @@ public sealed class DeviceTests(ZigbeeSimulation simulation)
 
         var lit = await simulation.StateAsync<LightDevice>(Devices.Bulb, light => light is { IsOn: true, Brightness: 50, ColorTemperature: 4000 });
         lit.Color.Should().BeNull("the bulb shows a white tone");
+    }
+
+    [Fact]
+    public async Task A_tuya_switch_tells_its_state_when_asked_and_confirms_a_command_with_its_datapoint()
+    {
+        await simulation.DiscoveredAsync<DiscoveredSwitchDevice>(Devices.TuyaSwitch);
+        await simulation.StateAsync<SwitchDevice>(Devices.TuyaSwitch, relay => relay.Channels.Select(channel => channel.IsOn).SequenceEqual([false, true, false, false]));
+
+        await simulation.CommandAsync(Devices.TuyaSwitch, DeviceType.Switch, DeviceCommandValue.Toggle("switch.channels[3].isOn", true));
+
+        ((int)(await simulation.Coordinator.DeviceAsync(Devices.TuyaSwitch))["datapoints"]!["3"]!).Should().Be(1);
+        await simulation.StateAsync<SwitchDevice>(Devices.TuyaSwitch, relay => relay.Channels.Select(channel => channel.IsOn).SequenceEqual([false, true, true, false]));
+    }
+
+    [Fact]
+    public async Task A_tuya_thermostat_reports_takes_a_setpoint_and_gets_the_time()
+    {
+        var described = await simulation.DiscoveredAsync<DiscoveredClimateDevice>(Devices.TuyaThermostat);
+        described.Mode!.AllowedValues.Should().Contain(ClimateModeTokens.Auto);
+        await simulation.Coordinator.SetDatapointAsync(Devices.TuyaThermostat, 5, 187);
+        await simulation.StateAsync<ClimateDevice>(Devices.TuyaThermostat, climate => climate.CurrentTemperature == 18.7);
+
+        await simulation.CommandAsync(Devices.TuyaThermostat, DeviceType.Climate, DeviceCommandValue.Number("climate.targetTemperature", 22.5));
+
+        await simulation.StateAsync<ClimateDevice>(Devices.TuyaThermostat, climate => climate.TargetTemperature == 22.5);
+        var time = Convert.FromHexString(await simulation.Coordinator.AskTimeAsync(Devices.TuyaThermostat));
+        var (universal, local) = (BinaryPrimitives.ReadUInt32BigEndian(time.AsSpan(2)), BinaryPrimitives.ReadUInt32BigEndian(time.AsSpan(6)));
+        TimeSpan.FromSeconds(local - universal).Should().Be(TimeSpan.FromHours(9), "the adapter runs with the time zone of Tokyo");
     }
 
     [Fact]

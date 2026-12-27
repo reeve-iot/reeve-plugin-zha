@@ -11,6 +11,9 @@ own plugin: it contains no code of that integration or of the libraries it is bu
 - Lights, switches, metering plugs, sensors, contacts, motion, smoke and carbon monoxide detectors, covers, locks,
   thermostats and remote controls appear as Reeve devices. The [mapping](docs/architecture/README.md#device-mapping)
   lists each Zigbee cluster and what becomes of it.
+- Tuya devices of the model `TS0601` work when their manufacturer name is in the
+  [table of Tuya models](src/Reeve.Adapters.Zha.Contracts/tuya-models.json): radiator and wall thermostats, dimmers, wall
+  switches, cover motors, climate, soil, presence and motion sensors, smoke and gas detectors, energy meters and valves.
 - State comes from the device only. A command succeeds when the device confirms it, and fails when it refuses or does
   not answer.
 

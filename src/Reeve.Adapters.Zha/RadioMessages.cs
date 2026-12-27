@@ -17,7 +17,9 @@ internal sealed record RadioRequest(
     IReadOnlyList<int>? Attributes = null,
     int? Seconds = null,
     string? Code = null,
-    bool? Force = null);
+    bool? Force = null,
+    int? Command = null,
+    string? Payload = null);
 
 internal sealed record RadioFailure(string Code, string Message);
 
@@ -34,6 +36,7 @@ internal sealed record RadioDescription(
 [JsonDerivedType(typeof(RadioDevice), "device")]
 [JsonDerivedType(typeof(RadioAttributes), "attributes")]
 [JsonDerivedType(typeof(RadioCommand), "command")]
+[JsonDerivedType(typeof(RadioFrame), "frame")]
 [JsonDerivedType(typeof(RadioSeen), "seen")]
 [JsonDerivedType(typeof(RadioResponse), "response")]
 internal record RadioEvent;
@@ -56,6 +59,8 @@ internal sealed record RadioAttributes(string Ieee, int Endpoint, int Cluster, I
 
 internal sealed record RadioCommand(
     string Ieee, int Endpoint, int Cluster, int Command, IReadOnlyDictionary<string, double?> Fields, bool FromServer) : RadioEvent;
+
+internal sealed record RadioFrame(string Ieee, int Endpoint, int Cluster, int Command, string Payload) : RadioEvent;
 
 internal sealed record RadioSeen(string Ieee) : RadioEvent;
 

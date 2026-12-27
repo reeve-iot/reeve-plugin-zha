@@ -14,6 +14,8 @@ public sealed class ZhaAdapterOptions
 
     public int Channel { get; set; } = 15;
 
+    public string TimeZone { get; set; } = "Etc/UTC";
+
     public string NetworkKey { get; set; } = string.Empty;
 
     public string GatewayUrl { get; set; } = string.Empty;
@@ -34,6 +36,7 @@ public sealed class ZhaAdapterOptions
         : !string.IsNullOrWhiteSpace(NetworkAddress) && !IsHostAndPort(NetworkAddress) ? $"The network address {NetworkAddress} is not a host and a port, such as coordinator.example:6638."
         : NetworkKey.Length != 32 || !NetworkKey.All(char.IsAsciiHexDigit) ? "The network key is not 32 hexadecimal characters."
         : Channel is < 11 or > 26 ? $"Zigbee channel {Channel} is not between 11 and 26."
+        : !TimeZoneInfo.TryFindSystemTimeZoneById(TimeZone, out _) ? $"The time zone {TimeZone} is unknown. Enter a name such as Europe/Berlin."
         : null;
 
     internal string Coordinator => string.IsNullOrWhiteSpace(NetworkAddress) ? SerialPort.Trim() : $"tcp://{NetworkAddress.Trim()}";

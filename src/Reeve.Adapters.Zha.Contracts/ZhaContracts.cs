@@ -22,6 +22,9 @@ public static class ZhaAttributeKey
 {
     public static string Of(int endpoint, int cluster, int attribute) =>
         string.Create(CultureInfo.InvariantCulture, $"{endpoint}/{cluster:x4}/{attribute:x4}");
+
+    public static string OfByte(int endpoint, int cluster, int attribute, int position) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Of(endpoint, cluster, attribute)}/{position:x2}");
 }
 
 public static class ZhaClusters
@@ -47,6 +50,7 @@ public static class ZhaClusters
     public const int IasZone = 0x0500;
     public const int Metering = 0x0702;
     public const int ElectricalMeasurement = 0x0B04;
+    public const int Tuya = 0xEF00;
 }
 
 public static class ZhaTelemetryKeys
@@ -85,7 +89,7 @@ public static class ZhaCommandKinds
     public const string Control = "zha.control";
 }
 
-public sealed record ZhaStep(int Endpoint, int Cluster, string? Command, int? Attribute, IReadOnlyList<double> Values);
+public sealed record ZhaStep(int Endpoint, int Cluster, string? Command, int? Attribute, IReadOnlyList<double> Values, int? DataType = null);
 
 public sealed record ZhaDeviceCommand(string Ieee, IReadOnlyList<ZhaStep> Steps);
 

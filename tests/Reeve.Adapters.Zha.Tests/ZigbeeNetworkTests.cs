@@ -19,6 +19,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
     private readonly DirectoryInfo _data = Directory.CreateTempSubdirectory("zha-tests-");
     private readonly FakeTimeProvider _time = new();
+    private readonly ZhaAdapterOptions _options = new() { InstanceId = "home" };
     private readonly ChangeSignal _changed = new();
     private readonly FakeRadio _radio;
     private readonly RecordingPublisher _published;
@@ -33,8 +34,8 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
     private ZigbeeNetwork Build()
     {
-        var options = new ZhaAdapterOptions { DataDirectory = _data.FullName, InstanceId = "home" };
-        return new ZigbeeNetwork(options, _radio, new TraitStore(options, NullLogger<TraitStore>.Instance), NullLogger<ZigbeeNetwork>.Instance, _time)
+        _options.DataDirectory = _data.FullName;
+        return new ZigbeeNetwork(_options, _radio, new TraitStore(_options, NullLogger<TraitStore>.Instance), NullLogger<ZigbeeNetwork>.Instance, _time)
         {
             Publisher = _published,
         };
@@ -235,6 +236,96 @@ public sealed class ZigbeeNetworkTests : IDisposable
             (string)_devices.Last(device => device.ExternalId == $"home:{ieee}").Metadata![ZhaMetadataKeys.Device], ZhaAdapterJson.Default.ZhaDevice)!;
     }
 
+    private static RadioDevice Tuya(string manufacturer, bool sleepy = false) => new(
+        new RadioDescription(Lamp, manufacturer, "TS0601", sleepy, null, [new ZhaEndpoint(1, 0x0104, 0x0051, [0x0000, ZhaClusters.Tuya], [])]), Interviewed: true);
+
+    private static RadioFrame TuyaFrame(int command, string payload) => new(Lamp, 1, ZhaClusters.Tuya, command, payload);
+
+    private static ZhaDeviceCommand SwitchOn(int dp) => new(Lamp, [new ZhaStep(1, ZhaClusters.Tuya, null, dp, [1], 1)]);
+
+    private Task SentAsync(int command, string payload) =>
+        _changed.UntilAsync(() => _radio.Sent(command).Contains(payload), $"command {command:x2} with {payload}");
+
+    [Fact]
+    public async Task A_tuya_command_is_done_when_the_device_reports_the_value_and_not_before()
+    {
+        _network.Receive(Tuya("_TZE200_aqnazj70"));
+        var command = _network.SendAsync(SwitchOn(3), CancellationToken.None);
+        await SentAsync(0x00, "0100030100" + "0101");
+
+        _network.Receive(TuyaFrame(0x02, "0001" + "0201000101"));
+        _network.Receive(TuyaFrame(0x02, "0002" + "0301000100"));
+        command.IsCompleted.Should().BeFalse("neither report is the ordered value");
+        _network.Receive(TuyaFrame(0x01, "0003" + "0301000101"));
+
+        (await command).ErrorCode.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_tuya_device_that_does_not_report_the_value_fails_the_command_in_time()
+    {
+        _network.Receive(Tuya("_TZE200_aqnazj70"));
+        var command = _network.SendAsync(SwitchOn(1), CancellationToken.None);
+        await _changed.UntilAsync(() => _radio.Sent(0x00).Count == 1, "the command");
+
+        await _changed.UntilAsync(() =>
+        {
+            _time.Advance(ZigbeeNetwork.ConfirmationWait);
+            return command.IsCompleted;
+        }, "the failure");
+
+        (await command).ErrorCode.Should().Be(ZhaErrorCodes.DeviceTimeout);
+    }
+
+    [Theory]
+    [InlineData("_TZE200_aqnazj70", false, true)]
+    [InlineData("_TZE200_bvu2wnxz", true, false)]
+    [InlineData("_TZE200_yjjdcqsq", true, true)]
+    public async Task A_tuya_device_is_asked_for_its_datapoints_unless_it_sleeps_and_needs_no_question(string manufacturer, bool sleepy, bool asked)
+    {
+        _network.Receive(Tuya(manufacturer, sleepy));
+        await _changed.UntilAsync(() => _radio.Reads(Lamp, ZhaClusters.Basic) == 1, "the introduction");
+        _network.Receive(TuyaFrame(0x25, "0007"));
+        await SentAsync(0x25, "000701");
+
+        if (asked) await SentAsync(0x03, "");
+        else _radio.Sent(0x03).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_tuya_clock_gets_the_time_of_the_configured_zone_since_the_year_it_counts_from()
+    {
+        _time.SetUtcNow(new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero));
+        _options.TimeZone = "Europe/Warsaw";
+        _network.Receive(Tuya("_TZE200_bvu2wnxz", sleepy: true));
+
+        _network.Receive(TuyaFrame(0x24, "0001"));
+
+        var seconds = (uint)(_time.GetUtcNow() - new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero)).TotalSeconds;
+        await SentAsync(0x24, $"0800{seconds:x8}{seconds + 7200:x8}");
+    }
+
+    [Theory]
+    [InlineData("0001")]
+    [InlineData("00010102")]
+    [InlineData("0001010200040000")]
+    [InlineData("")]
+    public void A_damaged_tuya_report_changes_nothing(string payload)
+    {
+        _network.Receive(Tuya("_TZE200_bvu2wnxz", sleepy: true));
+
+        _network.Receive(TuyaFrame(0x02, payload));
+
+        _network.BuildSnapshot().States.Should().NotContain(state => state.Telemetry.ContainsKey(ZhaTelemetryKeys.Readings));
+    }
+
+    [Fact]
+    public void Tuya_numbers_keep_their_sign_and_short_raw_datapoints_their_bytes()
+    {
+        TuyaFrames.Read(Convert.FromHexString("0001" + "05020004fffffff6" + "0a0500020102"))!.Select(report => report.Number).Should().Equal(-10, 258);
+        TuyaFrames.Read(Convert.FromHexString("0001" + "0600000309f6ff"))!.Single().Data.Should().Equal(0x09, 0xf6, 0xff);
+    }
+
     private sealed class FakeRadio(Action changed) : IRadio
     {
         private static readonly IReadOnlyDictionary<int, double?> Nothing = new Dictionary<int, double?>();
@@ -255,6 +346,8 @@ public sealed class ZigbeeNetworkTests : IDisposable
         public int Reads(string ieee, int cluster) => Requests.Count(request => request.Op == "read" && request.Ieee == ieee && request.Cluster == cluster);
 
         public IReadOnlyList<string> Commands(string ieee) => [.. Requests.Where(request => request.Op == "command" && request.Ieee == ieee).Select(request => request.Name!)];
+
+        public IReadOnlyList<string> Sent(int command) => [.. Requests.Where(request => request.Op == "send" && request.Command == command).Select(request => request.Payload!)];
 
         public async Task<RadioResponse> RequestAsync(RadioRequest request, CancellationToken cancellationToken)
         {

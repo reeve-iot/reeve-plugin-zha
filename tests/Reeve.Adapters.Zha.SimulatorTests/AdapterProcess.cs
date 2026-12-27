@@ -31,6 +31,7 @@ internal sealed class AdapterProcess : IAsyncDisposable
             ["REEVE_SPEC_HASH"] = "sha256:simulator",
             [SimulatedCoordinator.IsInTheNetwork ? "Zha__NetworkAddress" : "Zha__SerialPort"] = port,
             ["Zha__NetworkKey"] = networkKey,
+            ["Zha__TimeZone"] = "Asia/Tokyo",
         };
 
         if (Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } image)

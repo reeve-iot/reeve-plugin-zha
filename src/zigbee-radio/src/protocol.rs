@@ -41,6 +41,13 @@ pub enum Operation {
         cluster: u16,
         attributes: Vec<u16>,
     },
+    Send {
+        ieee: String,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: String,
+    },
     Interview {
         ieee: String,
     },
@@ -97,6 +104,13 @@ pub enum Event {
         command: u8,
         fields: BTreeMap<String, Option<f64>>,
         from_server: bool,
+    },
+    Frame {
+        ieee: String,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: String,
     },
     Seen {
         ieee: String,

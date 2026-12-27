@@ -51,6 +51,9 @@ for one device wait for each other, those for different devices do not. A step s
 success; a battery device has up to 20 seconds to wake. The command itself never changes the state. After a successful command the adapter reads the changed attributes
 back, except for covers, which report while they move.
 
+A Tuya datapoint is confirmed only by the device's own report of the ordered value, for which the adapter waits up to 10
+seconds.
+
 At most four devices are described, read or asked in the background at a time.
 
 ## Device mapping
@@ -89,6 +92,18 @@ property. The first endpoint that has a reading gives it its plain name; on anot
 | 0x0500 IAS Zone | Motion, contact, leak, vibration, smoke or CO by zone type; tamper; battery low | an unknown type gives the unmapped reading `alarm` |
 | 0x0702 Metering | Energy, power | with the device's scale, only if it counts kWh |
 | 0x0B04 Electrical Measurement | Power, voltage, current | with the device's scale. Its power is preferred to that of Metering |
+
+### Tuya datapoints
+
+The radio process passes the frames of cluster 0xEF00 on as they are, and the adapter takes them apart. A datapoint is a
+raw reading `<endpoint>/ef00/<number>`; the bytes of a raw datapoint of up to 16 bytes are separate readings
+`<endpoint>/ef00/<number>/<position>`. The adapter asks mains-powered devices for all datapoints when it starts, when they
+join and when they announce themselves, and battery devices when they join, if the table says that they need it. It
+answers their question for the time and for the connection.
+
+`tuya-models.json` is the only place that knows what a datapoint means. It is embedded in the contracts, which the plugin
+and the adapter share. The device type of the table replaces the classification above, and its readings have the names
+of the readings above, so commands and state take the same way.
 
 ### Remote controls
 

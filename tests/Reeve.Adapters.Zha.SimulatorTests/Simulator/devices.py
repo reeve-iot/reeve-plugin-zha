@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import struct
@@ -13,6 +14,23 @@ def u32(value):
 
 def u64(value):
     return struct.pack("<Q", value)
+
+
+TUYA = 0xEF00
+TUYA_KINDS = {"raw": 0, "bool": 1, "value": 2, "enum": 4, "bitmap": 5}
+
+
+class Datapoint:
+    def __init__(self, kind, value):
+        self.kind = TUYA_KINDS[kind]
+        self.value = value
+
+    def encoded(self):
+        if self.kind == 0:
+            data = bytes.fromhex(self.value)
+        else:
+            data = int(self.value).to_bytes(4 if self.kind == 2 else 1, "big", signed=self.kind == 2)
+        return bytes([self.kind]) + len(data).to_bytes(2, "big") + data
 
 
 class Attribute:
@@ -46,6 +64,9 @@ class Device:
             }
             for cluster, attributes in spec["clusters"].items()
         }
+        self.datapoints = {int(number): Datapoint(*definition) for number, definition in spec.get("datapoints", {}).items()}
+        self.time = None
+        self.told = asyncio.Event()
         self.joined = False
         self.waits = spec.get("waits", False)
         self.silent = False
@@ -59,6 +80,7 @@ class Device:
             "joined": self.joined,
             "commands": self.commands,
             "reporting": self.reporting,
+            "datapoints": {str(number): item.value for number, item in self.datapoints.items()},
             "attributes": {
                 f"{cluster:04x}/{attribute:04x}": item.value
                 for cluster, attributes in self.clusters.items()
@@ -190,6 +212,9 @@ class Network:
 
     def cluster_command(self, device, cluster, sequence, command, body, control):
         device.commands.append({"cluster": f"{cluster:04x}", "command": command, "body": body.hex()})
+        if cluster == TUYA:
+            self.tuya_command(device, command, body)
+            return
         status = device.refuse if device.refuse is not None else 0
         changed = []
         if status == 0 and cluster == 0x0006 and command in (0, 1, 2):
@@ -222,10 +247,34 @@ class Network:
         for changed_cluster, attribute in changed:
             self.report(device, changed_cluster, attribute)
 
+    def tuya_command(self, device, command, body):
+        if command == 0x24:
+            device.time = body.hex()
+            device.told.set()
+        elif command == 0x03:
+            self.tuya_report(device, sorted(device.datapoints))
+        elif command == 0x00 and device.refuse is None:
+            number, kind, length = body[2], body[3], int.from_bytes(body[4:6], "big")
+            item = device.datapoints.get(number)
+            if item and item.kind == kind and len(body) == 6 + length:
+                item.value = int.from_bytes(body[6:], "big", signed=kind == 2)
+                self.tuya_report(device, [number])
+
+    def tuya_report(self, device, numbers):
+        body = b"".join(bytes([number]) + device.datapoints[number].encoded() for number in numbers)
+        self.cluster_message(device, TUYA, b"\x09\x72\x02\x00\x01" + body)
+
     def report(self, device, cluster, attribute):
         item = device.clusters[cluster][attribute]
         self.cluster_message(device, cluster, bytes([0x18, 0x70, 0x0A]) + u16(attribute) + bytes([item.kind])
                              + item.encoded())
+
+    async def ask_time(self, request):
+        device = next(d for d in self.devices if d.ieee == int(request["ieee"], 16))
+        device.told.clear()
+        self.cluster_message(device, TUYA, b"\x09\x73\x24\x00\x01")
+        await device.told.wait()
+        return {"time": device.time}
 
     def control(self, request):
         action = request["action"]
@@ -236,6 +285,9 @@ class Network:
             cluster, attribute = int(request["cluster"], 16), int(request["attribute"], 16)
             device.clusters[cluster][attribute].value = request["value"]
             self.report(device, cluster, attribute)
+        elif action == "datapoint":
+            device.datapoints[request["number"]].value = request["value"]
+            self.tuya_report(device, [request["number"]])
         elif action == "vendor":
             cluster, attribute = int(request["cluster"], 16), int(request["attribute"], 16)
             item = Attribute(device.clusters[cluster][attribute].kind, request["value"])

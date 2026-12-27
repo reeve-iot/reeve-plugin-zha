@@ -5,7 +5,7 @@ This project is under the MIT licence in [LICENSE](LICENSE).
 | Artefact | Notices |
 |---|---|
 | Adapter image | `/app/THIRD-PARTY-NOTICES.md`: the NuGet packages. `/opt/zigbee-radio/THIRD-PARTY-NOTICES.md`: the Rust packages in `zigbee-radio`, with version, licence, source and texts. `/opt/zigbee-radio/RUST-STANDARD-LIBRARY.html`: the Rust standard library. `/usr/share/doc/reeve/OS-PACKAGES.md`: every operating system package, with its licence and a written offer for the source code; it includes `musl`, which `zigbee-radio` also contains. |
-| Plugin | None. It holds only this project's and Reeve's assemblies. |
+| Plugin | The licence of the Tuya models, inside `Reeve.Adapters.Zha.Contracts.dll`. Everything else is this project's and Reeve's. |
 
 The notices are written while the artefacts are built, so they describe exactly what is shipped:
 
@@ -21,6 +21,11 @@ the address in the notices. A changed version of its files would have to be publ
 
 The Zigbee library `zigbee-host` and its companions are under the MIT licence. Their authors state that no code was
 copied from another project.
+
+The facts in [tuya-models.json](src/Reeve.Adapters.Zha.Contracts/tuya-models.json) come from
+[zigbee-herdsman-converters](https://github.com/Koenkk/zigbee-herdsman-converters), copyright 2018 Koen Kanters, under the
+MIT licence. The file names the version and the definition behind each entry and carries the licence text, which is thus
+embedded in the plugin and in the adapter.
 
 Several operating system packages, among them `busybox`, `apk-tools`, `libstdc++` and `libgcc`, are under the GPL or
 LGPL. They are separate programs and libraries, are shipped unmodified and are not linked into this project's code.

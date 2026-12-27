@@ -111,6 +111,10 @@
           {
             "name": "Zha__Channel",
             "from": "parameter:channel"
+          },
+          {
+            "name": "Zha__TimeZone",
+            "from": "parameter:timeZone"
           }
         ],
         "parameters": [
@@ -153,6 +157,15 @@
             "required": false,
             "default": 15,
             "section": "Zigbee network"
+          },
+          {
+            "name": "timeZone",
+            "type": "text",
+            "displayName": "Time zone",
+            "description": "Time zone for the clocks of Tuya thermostats and displays.",
+            "required": false,
+            "default": "Etc/UTC",
+            "hint": "e.g. Europe/Berlin"
           }
         ]
       }

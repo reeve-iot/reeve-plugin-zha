@@ -1,0 +1,610 @@
+{
+  "origin": "zigbee-herdsman-converters 26.147.0, src/devices/tuya.ts, https://github.com/Koenkk/zigbee-herdsman-converters",
+  "licence": [
+    "MIT License",
+    "",
+    "Copyright (c) 2018 Koen Kanters",
+    "",
+    "Permission is hereby granted, free of charge, to any person obtaining a copy",
+    "of this software and associated documentation files (the \"Software\"), to deal",
+    "in the Software without restriction, including without limitation the rights",
+    "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
+    "copies of the Software, and to permit persons to whom the Software is",
+    "furnished to do so, subject to the following conditions:",
+    "",
+    "The above copyright notice and this permission notice shall be included in all",
+    "copies or substantial portions of the Software.",
+    "",
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR",
+    "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
+    "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
+    "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
+    "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
+    "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
+    "SOFTWARE."
+  ],
+  "models": [
+    {
+      "name": "Radiator thermostat",
+      "origin": "TS0601_thermostat_3",
+      "type": "Climate",
+      "clock": 2000,
+      "manufacturers": [
+        "_TZE200_bvu2wnxz", "_TZE200_6rdj8dzm", "_TZE200_9xfjixap", "_TZE200_jkfbph7l", "_TZE200_rxntag7i",
+        "_TZE200_4utwozi2", "_TZE200_yqgbrdyo", "_TZE284_p3dbf6qs", "_TZE200_rxq4iti9", "_TZE204_ogx8u5z6",
+        "_TZE200_4utwoz2", "_TZE284_ogx8u5z6", "_TZE284_o3x45p96", "_TZE284_c6wv4xyo", "_TZE204_o3x45p96",
+        "_TZE200_ow09xlxm", "_TZE284_rv6iuyxb", "_TZE200_rv6iuyxb", "_TZE200_suxywabt", "_TZE200_d3z1ukqw"
+      ],
+      "datapoints": [
+        { "dp": 2, "type": "enum", "reading": "system_mode", "write": true, "values": { "off": [2], "auto": [0], "heat": [1] } },
+        { "dp": 3, "type": "enum", "reading": "running_state", "values": { "idle": [1], "heat": [0] } },
+        { "dp": 4, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 5, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 35, "type": "bitmap", "reading": "battery_low", "values": { "yes": [1] } }
+      ]
+    },
+    {
+      "name": "Radiator thermostat",
+      "origin": "TV02-Zigbee",
+      "type": "Climate",
+      "clock": 1970,
+      "manufacturers": [
+        "_TZE200_sur6q7ko", "_TZE200_hue3yfsn", "_TZE200_e9ba97vf", "_TZE200_husqqvux", "_TZE200_lnbfnyxd",
+        "_TZE200_fsow0qsk", "_TZE200_lllliz3p", "_TZE200_mudxchsu", "_TZE200_7yoranx2", "_TZE200_kds0pmmv",
+        "_TZE200_py4cm3he", "_TZE200_wsbfwodu", "_TZE200_x9axofse", "_TZE200_lhzapfg9", "_TZE200_k1tumq4t"
+      ],
+      "datapoints": [
+        { "dp": 107, "type": "bool", "reading": "system_mode", "values": { "off": [1], "heat": [0] } },
+        { "dp": 16, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 24, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 35, "type": "bitmap", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Wall thermostat",
+      "origin": "ZWT198/ZWT100-BH",
+      "type": "Climate",
+      "clock": 1970,
+      "manufacturers": [
+        "_TZE200_viy9ihs7", "_TZE204_lzriup1j", "_TZE204_xnbkhhdr", "_TZE284_xnbkhhdr", "_TZE204_oh8y8pv8",
+        "_TZE204_gops3slb", "_TZE284_gops3slb", "_TZE284_zjhoqbrd", "_TZE204_zjhoqbrd"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "bool", "reading": "system_mode", "write": true, "values": { "off": [0], "heat": [1] } },
+        { "dp": 101, "type": "enum", "reading": "running_state", "values": { "idle": [0], "heat": [1] } },
+        { "dp": 2, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 3, "type": "value", "reading": "local_temperature", "divide": 10 }
+      ]
+    },
+    {
+      "name": "Radiator thermostat",
+      "origin": "TS0601_thermostat_1",
+      "type": "Climate",
+      "clock": 1970,
+      "manufacturers": [
+        "_TZE200_a4bpgplm", "_TZE200_dv8abrrz", "_TZE200_z1tyspqw", "_TZE200_bvrlmajk"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "system_mode", "write": true, "values": { "off": [2], "auto": [0], "heat": [1, 3] } },
+        { "dp": 6, "type": "enum", "reading": "running_state", "values": { "idle": [0], "heat": [1] } },
+        { "dp": 2, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 3, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 13, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Radiator thermostat",
+      "origin": "TRV602Z",
+      "type": "Climate",
+      "clock": 1970,
+      "manufacturers": [
+        "_TZE204_qyr2m29i", "_TZE204_ltwbm23f", "_TZE284_ltwbm23f"
+      ],
+      "datapoints": [
+        { "dp": 2, "type": "enum", "reading": "system_mode", "write": true, "values": { "off": [0], "auto": [4, 1, 2, 3], "heat": [5] } },
+        { "dp": 3, "type": "enum", "reading": "running_state", "values": { "idle": [0], "heat": [1] } },
+        { "dp": 4, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 5, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 6, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Radiator thermostat",
+      "origin": "TRV602",
+      "type": "Climate",
+      "clock": 1970,
+      "manufacturers": [
+        "_TZE204_9mjy74mp", "_TZE200_rtrmfadk", "_TZE200_9mjy74mp"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "system_mode", "write": true, "values": { "off": [2], "auto": [0], "heat": [1, 3] } },
+        { "dp": 6, "type": "enum", "reading": "running_state", "values": { "idle": [0], "heat": [1] } },
+        { "dp": 2, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 3, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 13, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Radiator thermostat",
+      "origin": "TS0601_thermostat_5",
+      "type": "Climate",
+      "clock": 2000,
+      "manufacturers": [
+        "_TZE200_p3dbf6qs", "_TZE200_hvaxb2tc"
+      ],
+      "datapoints": [
+        { "dp": 2, "type": "enum", "reading": "system_mode", "write": true, "values": { "off": [2], "auto": [0], "heat": [1] } },
+        { "dp": 3, "type": "enum", "reading": "running_state", "values": { "idle": [1], "heat": [0] } },
+        { "dp": 4, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 5, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 35, "type": "bitmap", "reading": "battery_low", "values": { "yes": [1] } }
+      ]
+    },
+    {
+      "name": "Radiator thermostat",
+      "origin": "TRV601",
+      "type": "Climate",
+      "clock": 1970,
+      "manufacturers": [
+        "_TZE204_rtrmfadk", "_TZE204_cvcu2p6e"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "system_mode", "write": true, "values": { "off": [2], "auto": [0], "heat": [1, 3] } },
+        { "dp": 6, "type": "enum", "reading": "running_state", "values": { "idle": [0], "heat": [1] } },
+        { "dp": 2, "type": "value", "reading": "heating_setpoint", "divide": 10, "write": true },
+        { "dp": 3, "type": "value", "reading": "local_temperature", "divide": 10 },
+        { "dp": 13, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Temperature and humidity sensor",
+      "origin": "TS0601_temperature_humidity_sensor_2",
+      "type": "Sensor",
+      "clock": 1970,
+      "query": true,
+      "manufacturers": [
+        "_TZE200_yjjdcqsq", "_TZE284_9yapgbuv", "_TZE200_9yapgbuv", "_TZE200_utkemkbs", "_TZE204_utkemkbs",
+        "_TZE284_utkemkbs", "_TZE204_9yapgbuv", "_TZE204_upagmta9", "_TZE200_cirvgep4", "_TZE204_d7lpruvi",
+        "_TZE200_upagmta9", "_TZE204_yjjdcqsq", "_TZE204_jygvp6fk", "_TZE204_cirvgep4", "_TZE284_yjjdcqsq",
+        "_TZE200_d7lpruvi", "_TZE284_hdyjyqjm", "_TZE284_d7lpruvi", "_TZE284_upagmta9", "_TZE204_ksz749x8",
+        "_TZE204_1wnh8bqp", "_TZE284_1wnh8bqp", "_TZE284_ksz749x8", "_TZE204_kwi6bbk4"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "value", "reading": "temperature", "divide": 10 },
+        { "dp": 2, "type": "value", "reading": "humidity" },
+        { "dp": 3, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Temperature and humidity sensor",
+      "origin": "ZTH05Z",
+      "type": "Sensor",
+      "clock": 1970,
+      "query": true,
+      "manufacturers": [
+        "_TZE200_vvmbj46n", "_TZE284_vvmbj46n", "_TZE200_w6n8jeuu", "_TZE284_cwyqwqbf", "_TZE284_qf5mzewi",
+        "_TZE2841000000_qf5mzewi"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "value", "reading": "temperature", "divide": 10 },
+        { "dp": 2, "type": "value", "reading": "humidity" },
+        { "dp": 4, "type": "value", "reading": "battery" },
+        { "dp": 3, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Dimmer",
+      "origin": "TS0601_dimmer_1_gang_1",
+      "type": "Light",
+      "manufacturers": [
+        "_TZE200_ip2akl4w", "_TZE200_1agwnems", "_TZE200_la2c2uo9", "_TZE200_579lguh2", "_TZE200_vucankjx",
+        "_TZE200_4mh6tyyo", "_TZE204_hlx9tnzb", "_TZE204_n9ctkb6j", "_TZE204_9qhuzgo0", "_TZE200_9cxuhakf",
+        "_TZE200_a0syesf5", "_TZE200_3p5ydos3", "_TZE200_swaamsoy", "_TZE200_ojzhk75b", "_TZE200_w4cryh2i",
+        "_TZE200_dfxkcots", "_TZE204_68utemio", "_TZE200_9i9dt8is", "_TZE200_ctq0k47x", "_TZE200_ebwgzdqq",
+        "_TZE204_vevc4c6g", "_TZE200_0nauxa0p", "_TZE200_ykgar0ow", "_TZE284_m1cvyneb", "_TZE200_0hb4rdnp",
+        "_TZE200_gne0e6mk", "_TZE284_68utemio", "_TZE200_itp8dt7f", "_TZE28C1000000_68utemio", "_TZE284_xc7dve2g"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "bool", "reading": "state", "write": true },
+        { "dp": 2, "type": "value", "reading": "brightness", "divide": 10, "write": true }
+      ]
+    },
+    {
+      "name": "Dimmer",
+      "origin": "TS0601_light",
+      "type": "Light",
+      "manufacturers": [
+        "_TZE200_86nbew0j", "_TZE200_io0zdqh1", "_TZE200_drs6j6m5", "_TZE200_ywe90lt0", "_TZE200_qyss8gjy"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "bool", "reading": "state", "write": true },
+        { "dp": 3, "type": "value", "reading": "brightness", "divide": 10, "write": true }
+      ]
+    },
+    {
+      "name": "Wall switch, 4 gangs",
+      "origin": "TS0601_switch_4_gang_1",
+      "type": "Switch",
+      "manufacturers": [
+        "_TZE200_aqnazj70", "_TZE200_di3tfv5b", "_TZE200_mexisfik", "_TZE204_mexisfik", "_TZE204_6wi2mope",
+        "_TZE200_6wi2mope", "_TZE204_iik0pquw", "_TZE204_aagrxlbd", "_TZE204_f5efvtbv", "_TZE284_f5efvtbv",
+        "_TZE204_lbhh5o6z", "_TZE284_lbhh5o6z", "_TZE28C1000000_lbhh5o6z", "_TZE204_58of2pfn", "_TZE284_o82bxgpq"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "bool", "reading": "state", "channel": 1, "write": true },
+        { "dp": 2, "type": "bool", "reading": "state", "channel": 2, "write": true },
+        { "dp": 3, "type": "bool", "reading": "state", "channel": 3, "write": true },
+        { "dp": 4, "type": "bool", "reading": "state", "channel": 4, "write": true }
+      ]
+    },
+    {
+      "name": "Wall switch, 6 gangs",
+      "origin": "TS0601_switch_6_gang",
+      "type": "Switch",
+      "manufacturers": [
+        "_TZE200_mwvfvw8g", "_TZE200_wnp4d4va", "_TZE200_cduqh1l0", "_TZE204_cduqh1l0", "_TZE200_emxxanvi",
+        "_TZE204_g4au0afs", "_TZE204_w1wwxoja", "_TZE204_lmgrbuwf", "_TZE204_wskr3up8", "_TZE204_gxbdnfrh",
+        "_TZE28C1000000_gxbdnfrh", "_TZE284_g1enhdsi", "_TZE284_r731zlxk", "_TZE284_znkkcauq", "_TZE284_1iii6x0y"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "bool", "reading": "state", "channel": 1, "write": true },
+        { "dp": 2, "type": "bool", "reading": "state", "channel": 2, "write": true },
+        { "dp": 3, "type": "bool", "reading": "state", "channel": 3, "write": true },
+        { "dp": 4, "type": "bool", "reading": "state", "channel": 4, "write": true },
+        { "dp": 5, "type": "bool", "reading": "state", "channel": 5, "write": true },
+        { "dp": 6, "type": "bool", "reading": "state", "channel": 6, "write": true }
+      ]
+    },
+    {
+      "name": "Cover motor",
+      "origin": "TS0601_cover_3",
+      "type": "Cover",
+      "manufacturers": [
+        "_TZE200_68nvbio9", "_TZE200_pw7mji0l", "_TZE200_cf1sl3tj", "_TZE200_nw1r9hp6", "_TZE200_9p5xmj5r",
+        "_TZE200_eevqq1uv", "_TZE204_ejh6owwz", "_TZE200_ba69l9ol", "_TZE200_68nvbi09", "_TZE200_vexa5o82",
+        "_TZE200_sfqyhvpv", "_TZE284_n73badib"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "cover_action", "write": true, "values": { "open": [0], "stop": [1], "close": [2] } },
+        { "dp": 3, "type": "value", "reading": "position" },
+        { "dp": 2, "type": "value", "reading": "position", "write": true },
+        { "dp": 13, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Cover motor",
+      "origin": "TS0601_cover_8",
+      "type": "Cover",
+      "manufacturers": [
+        "_TZE204_r0jdjrvi", "_TZE200_g5xqosu7", "_TZE204_g5xqosu7", "_TZE200_9vpe3fl1", "_TZE28C1000000_alh14edn",
+        "_TZE28C1000000_hpyu4boh"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "cover_action", "write": true, "values": { "open": [0], "stop": [1], "close": [2] } },
+        { "dp": 3, "type": "value", "reading": "position", "invert": true },
+        { "dp": 2, "type": "value", "reading": "position", "write": true, "invert": true }
+      ]
+    },
+    {
+      "name": "Cover switch",
+      "origin": "TS0601_cover_5",
+      "type": "Cover",
+      "manufacturers": [
+        "_TZE200_p6vz3wzt", "_TZE204_p6vz3wzt", "_TZE284_b7kbnl6q", "_TZE284_uqfph8ah", "_TZE284_pxwixtky"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "cover_action", "write": true, "values": { "open": [0], "stop": [1], "close": [2] } },
+        { "dp": 2, "type": "value", "reading": "position", "write": true }
+      ]
+    },
+    {
+      "name": "Cover switch",
+      "origin": "TS0601_cover_5",
+      "type": "Cover",
+      "manufacturers": [
+        "_TZE284_waa352qv"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "cover_action", "write": true, "values": { "open": [2], "stop": [0], "close": [1] } },
+        { "dp": 2, "type": "value", "reading": "position", "write": true }
+      ]
+    },
+    {
+      "name": "Cover motor",
+      "origin": "TS0601_cover_10",
+      "type": "Cover",
+      "manufacturers": [
+        "_TZE200_clm4gdw4", "_TZE200_2vfxweng", "_TZE200_gnw1rril", "_TZE204_ycke4deo", "_TZE284_clm4gdw4"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "cover_action", "write": true, "values": { "open": [2], "stop": [1], "close": [0] } },
+        { "dp": 3, "type": "value", "reading": "position" },
+        { "dp": 2, "type": "value", "reading": "position", "write": true }
+      ]
+    },
+    {
+      "name": "Cover motor",
+      "origin": "TS0601_cover_6",
+      "type": "Cover",
+      "manufacturers": [
+        "_TZE200_cpbo62rn", "_TZE200_libht6ua", "_TZE284_libht6ua"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "cover_action", "write": true, "values": { "open": [0], "stop": [1], "close": [2] } },
+        { "dp": 3, "type": "value", "reading": "position", "invert": true },
+        { "dp": 2, "type": "value", "reading": "position", "write": true, "invert": true },
+        { "dp": 13, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Soil sensor",
+      "origin": "TS0601_soil_3",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE284_aao3yzhs", "_TZE284_nhgdf6qr", "_TZE2841000000_nhgdf6qr", "_TZE284_ap9owrsa", "_TZE284_33bwcga2",
+        "_TZE284_wckqztdq", "_TZE284_3urschql", "_TZE284_tgrzpqf4", "_TZE2841000000_tgrzpqf4"
+      ],
+      "datapoints": [
+        { "dp": 3, "type": "value", "reading": "soil_moisture" },
+        { "dp": 5, "type": "value", "reading": "temperature", "divide": 10 },
+        { "dp": 15, "type": "value", "reading": "battery" },
+        { "dp": 14, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Soil sensor",
+      "origin": "TS0601_soil",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE200_myd45weu", "_TZE200_ga1maeof", "_TZE200_2se8efxh", "_TZE204_myd45weu", "_TZE284_myd45weu",
+        "_TZE284_oitavov2", "_TZE284_2nhqasjh", "_TZE284_2se8efxh", "_TZE200_9cqcpkgb"
+      ],
+      "datapoints": [
+        { "dp": 3, "type": "value", "reading": "soil_moisture" },
+        { "dp": 5, "type": "value", "reading": "temperature" },
+        { "dp": 15, "type": "value", "reading": "battery" },
+        { "dp": 14, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Soil sensor",
+      "origin": "ZS-300Z",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE284_k7p2q5d9", "_TZE284_65gzcss7", "_TZE284_0ints6wl", "_TZE284_yzr43ayq", "_TZE2841000000_0ints6wl"
+      ],
+      "datapoints": [
+        { "dp": 3, "type": "value", "reading": "soil_moisture" },
+        { "dp": 5, "type": "value", "reading": "temperature", "divide": 10 },
+        { "dp": 101, "type": "value", "reading": "humidity" },
+        { "dp": 102, "type": "value", "reading": "illuminance" },
+        { "dp": 14, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Smoke detector",
+      "origin": "TS0601_smoke_1",
+      "type": "SmokeCoDetector",
+      "manufacturers": [
+        "_TZE200_0zaf1cr8", "_TZE204_ntcy3xu1", "_TZE284_0zaf1cr8"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "smoke", "values": { "yes": [0] } },
+        { "dp": 4, "type": "bool", "reading": "tamper" },
+        { "dp": 14, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Smoke detector",
+      "origin": "TS0601_smoke_4",
+      "type": "SmokeCoDetector",
+      "manufacturers": [
+        "_TZE200_t5p1vj8r", "_TZE200_uebojraa", "_TZE200_vzekyi4c", "_TZE200_yh7aoahi", "_TZE200_dq1mfjug"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "smoke", "values": { "yes": [0] } },
+        { "dp": 15, "type": "value", "reading": "battery" },
+        { "dp": 14, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Smoke detector",
+      "origin": "PA-44Z",
+      "type": "SmokeCoDetector",
+      "manufacturers": [
+        "_TZE200_m9skfctm", "_TZE200_rccxox8p", "_TZE284_rccxox8p", "_TZE2841000000_rccxox8p", "_TZE284_qvzsq3s2"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "smoke", "values": { "yes": [0] } },
+        { "dp": 15, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Smoke and carbon monoxide detector",
+      "origin": "TS0601_smoke_co",
+      "type": "SmokeCoDetector",
+      "query": true,
+      "manufacturers": [
+        "_TZE284_6ycgarab", "_TZE284_aoah6bv8", "_TZE2841000000_6ycgarab"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "smoke", "values": { "yes": [0] } },
+        { "dp": 18, "type": "enum", "reading": "carbon_monoxide", "values": { "yes": [0] } },
+        { "dp": 15, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Gas detector",
+      "origin": "TS0601_gas_sensor_2",
+      "type": "GasDetector",
+      "manufacturers": [
+        "_TZE200_yojqa8xn", "_TZE204_zougpkpy", "_TZE204_chbyv06x", "_TZE204_yojqa8xn", "_TZE284_chbyv06x",
+        "_TZE28C1000000_chbyv06x", "_TZE28C1000000_z4octmnr"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "gas", "values": { "yes": [0] } }
+      ]
+    },
+    {
+      "name": "Presence sensor",
+      "origin": "ZY-M100-S_2",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE204_qasjif9e", "_TZE200_qasjif9e", "_TZE204_ztqnh5cg", "_TZE204_iadro9bf"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "occupancy", "values": { "yes": [1] } },
+        { "dp": 104, "type": "value", "reading": "illuminance" }
+      ]
+    },
+    {
+      "name": "Presence sensor",
+      "origin": "ZY-M100-S_2",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE284_iadro9bf"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "occupancy", "values": { "yes": [0] } },
+        { "dp": 12, "type": "value", "reading": "illuminance" }
+      ]
+    },
+    {
+      "name": "Presence sensor",
+      "origin": "ZY-M100-24GV3",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE204_ya4ft0w4", "_TZE200_ya4ft0w4", "_TZE204_gkfbdvyx", "_TZE200_gkfbdvyx"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "occupancy", "values": { "yes": [1, 2] } },
+        { "dp": 103, "type": "value", "reading": "illuminance" }
+      ]
+    },
+    {
+      "name": "Presence sensor",
+      "origin": "ZF24",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE284_pzm3wab5", "_TZE284_twybxdzl", "_TZE284_hgeqeyuv", "_TZE28C1000000_twybxdzl", "_TZE28C1000000_hgeqeyuv",
+        "_TZE28C1000000_pzm3wab5"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "occupancy", "values": { "yes": [1] } },
+        { "dp": 102, "type": "value", "reading": "illuminance" }
+      ]
+    },
+    {
+      "name": "Presence sensor",
+      "origin": "MTG075-ZB-RL",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE204_sbyx0lm6", "_TZE204_clrdrnya", "_TZE204_dtzziy1e", "_TZE204_iaeejhvf", "_TZE204_mtoaryre",
+        "_TZE200_mp902om5", "_TZE204_pfayrzcw", "_TZE284_4qznlkbu", "_TZE200_clrdrnya", "_TZE200_sbyx0lm6"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "occupancy", "values": { "yes": [1] } },
+        { "dp": 104, "type": "value", "reading": "illuminance", "divide": 10 }
+      ]
+    },
+    {
+      "name": "Motion sensor",
+      "origin": "TS0601_pir",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE200_f1pvdgoh", "_TZE200_me6wtiqs", "_TZE200_ghynnvos"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "motion", "values": { "yes": [0] } },
+        { "dp": 4, "type": "value", "reading": "battery" },
+        { "dp": 101, "type": "value", "reading": "illuminance" }
+      ]
+    },
+    {
+      "name": "Motion and climate sensor",
+      "origin": "HS207Z",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZD200_8sql5jcj", "_TZE200_8sql5jcj", "_TZE204_8sql5jcj"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "enum", "reading": "motion", "values": { "yes": [0] } },
+        { "dp": 4, "type": "value", "reading": "battery" },
+        { "dp": 11, "type": "value", "reading": "illuminance" },
+        { "dp": 102, "type": "bool", "reading": "vibration" },
+        { "dp": 110, "type": "value", "reading": "temperature", "divide": 10 },
+        { "dp": 111, "type": "value", "reading": "humidity" }
+      ]
+    },
+    {
+      "name": "Energy meter with switch",
+      "origin": "TS0601_din_1",
+      "type": "Outlet",
+      "manufacturers": [
+        "_TZE200_bkkmqmyo", "_TZE200_eaac7dkw", "_TZE204_bkkmqmyo"
+      ],
+      "datapoints": [
+        { "dp": 16, "type": "bool", "reading": "state", "write": true },
+        { "dp": 1, "type": "value", "reading": "energy", "divide": 100 },
+        { "dp": 103, "type": "value", "reading": "power" },
+        { "dp": 6, "type": "raw", "reading": "voltage", "offset": 13, "length": 2, "divide": 10 },
+        { "dp": 6, "type": "raw", "reading": "current", "offset": 11, "length": 2, "divide": 1000 }
+      ]
+    },
+    {
+      "name": "Energy meter with switch",
+      "origin": "TS0601_din_2",
+      "type": "Outlet",
+      "manufacturers": [
+        "_TZE200_lsanae15", "_TZE204_lsanae15"
+      ],
+      "datapoints": [
+        { "dp": 16, "type": "bool", "reading": "state", "write": true },
+        { "dp": 1, "type": "value", "reading": "energy", "divide": 100 },
+        { "dp": 6, "type": "raw", "reading": "power", "offset": 6, "length": 2 },
+        { "dp": 6, "type": "raw", "reading": "voltage", "offset": 0, "length": 2, "divide": 10 },
+        { "dp": 6, "type": "raw", "reading": "current", "offset": 3, "length": 2, "divide": 1000 }
+      ]
+    },
+    {
+      "name": "Energy meter",
+      "origin": "PJ-MGW1203",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE204_cjbofhxw", "_TZE284_cjbofhxw", "_TZE28C1000000_cjbofhxw"
+      ],
+      "datapoints": [
+        { "dp": 19, "type": "value", "reading": "power", "divide": 10 },
+        { "dp": 101, "type": "value", "reading": "energy", "divide": 1000 },
+        { "dp": 20, "type": "value", "reading": "voltage", "divide": 10 },
+        { "dp": 18, "type": "value", "reading": "current", "divide": 1000 }
+      ]
+    },
+    {
+      "name": "Water valve",
+      "origin": "ZPV-01",
+      "type": "Valve",
+      "manufacturers": [
+        "_TZE204_dsagrkvg", "_TZE284_zm8zpwas", "_TZE284_sdvbnmj5", "_TZE2841000000_zm8zpwas"
+      ],
+      "datapoints": [
+        { "dp": 1, "type": "bool", "reading": "open", "write": true },
+        { "dp": 101, "type": "value", "reading": "battery" }
+      ]
+    },
+    {
+      "name": "Carbon dioxide sensor",
+      "origin": "ZR360CDB",
+      "type": "Sensor",
+      "manufacturers": [
+        "_TZE200_pl31aqf5", "_TZE200_xpvamyfz", "_TZE284_xpvamyfz"
+      ],
+      "datapoints": [
+        { "dp": 2, "type": "value", "reading": "co2" },
+        { "dp": 18, "type": "value", "reading": "temperature" },
+        { "dp": 19, "type": "value", "reading": "humidity" },
+        { "dp": 14, "type": "enum", "reading": "battery_low", "values": { "yes": [0] } }
+      ]
+    }
+  ]
+}

@@ -24,7 +24,7 @@ internal static class ZhaCommandTranslator
     public static ZhaDeviceCommand Translate(DeviceCommand command, ZhaDeviceProfile profile)
     {
         var reader = new DeviceCommandReader(command);
-        var steps = (command.DeviceType, profile.Description) switch
+        var steps = profile.Tuya is { } model ? TuyaCommands.Translate(reader, command.DeviceType, profile, model) : (command.DeviceType, profile.Description) switch
         {
             (DeviceType.Switch, DiscoveredSwitchDevice relay) => Channels(reader, "switch", relay.Channels),
             (DeviceType.Outlet, DiscoveredOutletDevice outlet) => Channels(reader, "outlet", outlet.Channels),

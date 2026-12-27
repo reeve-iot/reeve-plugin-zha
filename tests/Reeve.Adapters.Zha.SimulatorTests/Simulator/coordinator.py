@@ -59,7 +59,9 @@ async def main():
 
     async def control(reader, writer):
         while line := await reader.readline():
-            writer.write(json.dumps(coordinator.control(json.loads(line))).encode() + b"\n")
+            request = json.loads(line)
+            answer = await coordinator.ask_time(request) if request["action"] == "time" else coordinator.control(request)
+            writer.write(json.dumps(answer).encode() + b"\n")
             await writer.drain()
         writer.close()
 

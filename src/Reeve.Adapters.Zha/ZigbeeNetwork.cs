@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 using Reeve.Adapters.Protocol;
 using Reeve.Adapters.Protocol.Session;
@@ -29,10 +30,14 @@ internal sealed class ZigbeeNetwork(
     internal static readonly TimeSpan MainsSilence = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan SleepySilence = TimeSpan.FromHours(25);
     internal static readonly TimeSpan RetryPause = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan ConfirmationWait = TimeSpan.FromSeconds(10);
     internal static readonly TimeSpan InterviewWait = TimeSpan.FromMinutes(2);
 
     private const int ZoneStatus = 0x0002;
     private const int LongestPairing = 254;
+    private const int LongestRawDatapoint = 16;
+
+    private static readonly int[] TuyaIntroduction = [0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE];
 
     private readonly ConcurrentDictionary<string, Known> _devices = new();
     private readonly ConcurrentDictionary<string, byte> _removing = new();
@@ -62,8 +67,13 @@ internal sealed class ZigbeeNetwork(
             case RadioCommand command:
                 ReceiveCommand(command);
                 break;
+            case RadioFrame { Cluster: ZhaClusters.Tuya } frame:
+                if (_devices.TryGetValue(frame.Ieee, out var sender)) ReceiveTuya(sender, frame);
+                break;
             case RadioSeen seen:
-                if (_devices.TryGetValue(seen.Ieee, out var device)) MarkHeard(device);
+                if (!_devices.TryGetValue(seen.Ieee, out var device)) break;
+                MarkHeard(device);
+                if (!device.Description.Sleepy) RunInBackground(device, () => QueryTuyaAsync(device));
                 break;
             case RadioPermit { Seconds: 0 }:
                 Pairing.Closed();
@@ -146,6 +156,11 @@ internal sealed class ZigbeeNetwork(
         {
             foreach (var step in command.Steps)
             {
+                if (step is { Cluster: ZhaClusters.Tuya, Attribute: { } dp, DataType: { } dataType, Values: [var value] })
+                {
+                    if (await SetTuyaAsync(device, step.Endpoint, dp, dataType, value, cancellationToken) is { } failure) return failure;
+                    continue;
+                }
                 var request = step.Command is { } name
                     ? new RadioRequest(0, "command", device.Ieee, step.Endpoint, step.Cluster, name, step.Values)
                     : new RadioRequest(0, "write", device.Ieee, step.Endpoint, step.Cluster, Attribute: step.Attribute, Value: step.Values.FirstOrDefault());
@@ -257,6 +272,10 @@ internal sealed class ZigbeeNetwork(
         Publisher?.Publish(DescriptionMessage(device));
         RunInBackground(device, async () =>
         {
+            if (interviewed && TuyaEndpoint(description) is not null)
+            {
+                await radio.RequestAsync(new RadioRequest(0, "read", device.Ieee, description.Endpoints[0].Id, ZhaClusters.Basic, Attributes: TuyaIntroduction), _stopping.Token);
+            }
             if (interviewed || !description.Sleepy) await LearnTraitsAsync(device);
             if (interviewed)
             {
@@ -264,6 +283,7 @@ internal sealed class ZigbeeNetwork(
                 Complete(device.Ieee, new CommandOutcome(Device: Build(device)));
             }
             if (interviewed || !description.Sleepy) await ReadStateAsync(device, StateClusters(description));
+            if (!description.Sleepy || (interviewed && TuyaModels.Of(description.Manufacturer) is { Query: true })) await QueryTuyaAsync(device);
         });
     }
 
@@ -323,6 +343,94 @@ internal sealed class ZigbeeNetwork(
             new RadioRequest(0, "read", device.Ieee, endpoint.Id, ZhaClusters.Basic, Attributes: [0x0000]), _stopping.Token);
         if (response.Error is null or { Code: "refused" }) MarkHeard(device);
         else if (response.Error.Code is "timeout" or "undelivered") SetReachable(device, false);
+    }
+
+    private static int? TuyaEndpoint(RadioDescription description) =>
+        description.Endpoints.FirstOrDefault(endpoint => endpoint.Inputs.Contains(ZhaClusters.Tuya))?.Id;
+
+    private async Task QueryTuyaAsync(Known device)
+    {
+        if (TuyaEndpoint(device.Description) is not { } endpoint) return;
+        var response = await SendTuyaAsync(device, endpoint, TuyaFrames.Query, [], _stopping.Token);
+        if (response.Error is { Code: "timeout" or "undelivered" } && !device.Description.Sleepy) SetReachable(device, false);
+    }
+
+    private Task<RadioResponse> SendTuyaAsync(Known device, int endpoint, int command, byte[] payload, CancellationToken cancellationToken) =>
+        radio.RequestAsync(new RadioRequest(0, "send", device.Ieee, endpoint, ZhaClusters.Tuya, Command: command, Payload: Convert.ToHexStringLower(payload)), cancellationToken);
+
+    private async Task<CommandOutcome?> SetTuyaAsync(Known device, int endpoint, int dp, int dataType, double value, CancellationToken cancellationToken)
+    {
+        var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.Expected = new Expectation(dp, value, confirmed);
+        try
+        {
+            var payload = TuyaFrames.Set(device.NextSequence(), dp, dataType, value);
+            var response = await SendTuyaAsync(device, endpoint, TuyaFrames.Request, payload, cancellationToken);
+            if (response.Error is { } error) return Refusal(error);
+            await confirmed.Task.WaitAsync(ConfirmationWait, time, cancellationToken);
+            return null;
+        }
+        catch (TimeoutException)
+        {
+            return Refusal(new RadioFailure("timeout", string.Empty));
+        }
+        catch (Exception ex) when (ex is OverflowException or ArgumentOutOfRangeException)
+        {
+            return new CommandOutcome(ZhaErrorCodes.InvalidRequest, $"Datapoint {dp} cannot be set to {value}.");
+        }
+        finally
+        {
+            device.Expected = null;
+        }
+    }
+
+    private void ReceiveTuya(Known device, RadioFrame frame)
+    {
+        MarkHeard(device);
+        var payload = Convert.FromHexString(frame.Payload);
+        if (TuyaFrames.IsReport(frame.Command))
+        {
+            if (TuyaFrames.Read(payload) is { } reports) RecordTuya(device, frame.Endpoint, reports);
+            else logger.LogWarning("Device {Ieee} sent datapoints that cannot be read: {Payload}", device.Ieee, frame.Payload);
+        }
+        else if (frame.Command == TuyaFrames.Time && TuyaModels.Of(device.Description.Manufacturer)?.Clock is { } epoch)
+        {
+            var answer = TuyaFrames.TimeAnswer(time.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone), epoch);
+            RunInBackground(device, () => SendTuyaAsync(device, frame.Endpoint, TuyaFrames.Time, answer, _stopping.Token));
+        }
+        else if (frame.Command == TuyaFrames.Connection && payload.Length >= 2)
+        {
+            RunInBackground(device, () => SendTuyaAsync(device, frame.Endpoint, TuyaFrames.Connection, TuyaFrames.ConnectionAnswer(payload), _stopping.Token));
+        }
+    }
+
+    private void RecordTuya(Known device, int endpoint, IReadOnlyList<TuyaReport> reports)
+    {
+        var unknown = TuyaModels.Of(device.Description.Manufacturer) is null;
+        lock (device.Readings)
+        {
+            foreach (var report in reports)
+            {
+                if (unknown && device.Unknown.Add(report.Dp))
+                {
+                    logger.LogInformation("Device {Ieee} of {Manufacturer} is not in the table of Tuya models. Its datapoint {Dp} has type {Type} and value {Value}",
+                        device.Ieee, device.Description.Manufacturer, report.Dp, report.DataType, report.Number?.ToString(CultureInfo.InvariantCulture) ?? Convert.ToHexStringLower(report.Data));
+                }
+                if (report.Number is { } number)
+                {
+                    device.Readings[ZhaAttributeKey.Of(endpoint, ZhaClusters.Tuya, report.Dp)] = number;
+                }
+                else if (report is { DataType: TuyaFrames.Raw, Data.Length: <= LongestRawDatapoint })
+                {
+                    for (var position = 0; position < report.Data.Length; position++)
+                    {
+                        device.Readings[ZhaAttributeKey.OfByte(endpoint, ZhaClusters.Tuya, report.Dp, position)] = report.Data[position];
+                    }
+                }
+            }
+        }
+        if (ReadingsMessage(device) is { } message) Publisher?.Publish(message);
+        if (device.Expected is { } expected && reports.Any(report => report.Dp == expected.Dp && report.Number == expected.Value)) expected.Confirmed.TrySetResult();
     }
 
     private void Record(string ieee, int endpoint, int cluster, IReadOnlyDictionary<int, double?> values)
@@ -469,9 +577,13 @@ internal sealed class ZigbeeNetwork(
         Timestamp: time.GetUtcNow(),
         SequenceNumber: Interlocked.Increment(ref _sequence));
 
+    private sealed record Expectation(int Dp, double Value, TaskCompletionSource Confirmed);
+
     private sealed class Known(string ieee, RadioDescription description, long now)
     {
         private volatile RadioDescription _description = description;
+        private volatile Expectation? _expected;
+        private ushort _sequence;
 
         public string Ieee { get; } = ieee;
 
@@ -480,6 +592,10 @@ internal sealed class ZigbeeNetwork(
         public Dictionary<string, double> Readings { get; } = [];
 
         public SemaphoreSlim Commands { get; } = new(1, 1);
+
+        public Expectation? Expected { get => _expected; set => _expected = value; }
+
+        public HashSet<int> Unknown { get; } = [];
 
         public bool? Reachable { get; set; }
 
@@ -490,5 +606,7 @@ internal sealed class ZigbeeNetwork(
         public long AskedAt { get; set; } = now;
 
         public long TraitsAskedAt { get; set; } = now;
+
+        public ushort NextSequence() => unchecked(++_sequence);
     }
 }

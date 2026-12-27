@@ -90,6 +90,8 @@ internal static class ZhaReadings
     public const string Vibration = "vibration";
     public const string Alarm = "alarm";
     public const string Tamper = "tamper";
+    public const string Gas = "gas";
+    public const string Open = "open";
 
     private static readonly IReadOnlyDictionary<int, (string Key, string Name)> ZoneTypes = new Dictionary<int, (string, string)>
     {
@@ -151,6 +153,7 @@ internal static class ZhaReadings
 
     public static IReadOnlyList<BoundReading> Bind(ZhaDevice device)
     {
+        if (TuyaReadings.Of(device) is { } tuya) return tuya;
         var bound = new List<BoundReading>();
         var taken = new HashSet<string>(StringComparer.Ordinal);
         foreach (var endpoint in ZhaDevices.ApplicationEndpoints(device))

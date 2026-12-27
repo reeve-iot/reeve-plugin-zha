@@ -43,6 +43,7 @@ internal sealed class ZhaDeviceProfile
     private ZhaDeviceProfile(ZhaDevice device, string sourceId)
     {
         _device = device;
+        Tuya = TuyaReadings.ModelOf(device);
         _readings = Bind(device);
         _byKey = _readings.ToDictionary(reading => reading.Key, StringComparer.Ordinal);
         Description = Describe(sourceId, ZhaDevices.NameOf(device));
@@ -58,41 +59,65 @@ internal sealed class ZhaDeviceProfile
 
     public bool Has(string key) => _byKey.ContainsKey(key);
 
+    public TuyaModel? Tuya { get; }
+
+    private DeviceType Kind(List<ZhaEndpoint> endpoints)
+    {
+        if (Tuya is not null) return Enum.Parse<DeviceType>(Tuya.Type);
+        if (endpoints.Any(endpoint => endpoint.Inputs.Contains(ZhaClusters.WindowCovering))) return DeviceType.Cover;
+        if (endpoints.Any(endpoint => endpoint.Inputs.Contains(ZhaClusters.DoorLock))) return DeviceType.Lock;
+        if (endpoints.Any(endpoint => endpoint.Inputs.Contains(ZhaClusters.Thermostat))) return DeviceType.Climate;
+        if (endpoints.Any(ZhaDevices.IsLight)) return DeviceType.Light;
+        if (Has(State)) return endpoints.Any(ZhaDevices.IsOutlet) || Has(Power) || Has(Energy) ? DeviceType.Outlet : DeviceType.Switch;
+        if (Has(Smoke) || Has(CarbonMonoxide)) return DeviceType.SmokeCoDetector;
+        if (_readings.Any(reading => reading.Rule.Key is not (Battery or BatteryLow or Tamper or Alarm))) return DeviceType.Sensor;
+        return ZhaRemote.ChannelsOf(_device).Count > 0 ? DeviceType.SceneController : DeviceType.Unknown;
+    }
+
     private TypedDiscoveredDevice Describe(string sourceId, string name)
     {
-        var endpoints = ZhaDevices.ApplicationEndpoints(_device).ToList();
-        if (endpoints.Any(endpoint => endpoint.Inputs.Contains(ZhaClusters.WindowCovering)))
+        switch (Kind([.. ZhaDevices.ApplicationEndpoints(_device)]))
         {
-            return new DiscoveredCoverDevice(sourceId, name, null,
-                Number(Position, controllable: true) ?? new DiscoveredNumericFeature(Position, "Position", IsControllable: false, 0, 100, 1, "%"),
-                StateControl: new DiscoveredEnumFeature(State, "State", IsControllable: true, [CoverStateTokens.Open, CoverStateTokens.Close, CoverStateTokens.Stop]),
-                BatteryLow: Toggle(BatteryLow),
-                TiltPercent: Number(Tilt, controllable: true),
-                UnmappedProperties: Others(BatteryLow));
+            case DeviceType.Cover:
+                return new DiscoveredCoverDevice(sourceId, name, null,
+                    Number(Position, controllable: true) ?? new DiscoveredNumericFeature(Position, "Position", IsControllable: false, 0, 100, 1, "%"),
+                    StateControl: new DiscoveredEnumFeature(State, "State", IsControllable: true, [CoverStateTokens.Open, CoverStateTokens.Close, CoverStateTokens.Stop]),
+                    BatteryLow: Toggle(BatteryLow),
+                    TiltPercent: Number(Tilt, controllable: true),
+                    UnmappedProperties: Others(BatteryLow));
+            case DeviceType.Lock:
+                return new DiscoveredLockDevice(sourceId, name, null,
+                    new DiscoveredEnumFeature(LockState, "Lock state", IsControllable: true, [LockStateTokens.Locked, LockStateTokens.Unlocked]),
+                    Number(Battery), Toggle(BatteryLow), Others(Battery, BatteryLow));
+            case DeviceType.Climate:
+                return DescribeClimate(sourceId, name);
+            case DeviceType.Light:
+                return DescribeLight(sourceId, name);
+            case DeviceType.Outlet:
+                return new DiscoveredOutletDevice(sourceId, name, null, Channels(), Number(Power), Number(Voltage), Number(Current), Number(Energy),
+                    Others(Power, Voltage, Current, Energy));
+            case DeviceType.Switch:
+                return new DiscoveredSwitchDevice(sourceId, name, null, Channels(), UnmappedProperties: Others());
+            case DeviceType.Valve:
+                return new DiscoveredValveDevice(sourceId, name, null, new DiscoveredToggleFeature(Open, "Open", IsControllable: true),
+                    BatteryLow: Toggle(BatteryLow), UnmappedProperties: Others(BatteryLow));
+            case DeviceType.SmokeCoDetector:
+                return new DiscoveredSmokeCoDetectorDevice(sourceId, name, null, Toggle(Smoke), Toggle(CarbonMonoxide),
+                    BatteryLevel: Number(Battery), BatteryLow: Toggle(BatteryLow),
+                    UnmappedProperties: Others(Smoke, CarbonMonoxide, Battery, BatteryLow));
+            case DeviceType.GasDetector:
+                return new DiscoveredGasDetectorDevice(sourceId, name, null, Toggle(Gas), BatteryLevel: Number(Battery), BatteryLow: Toggle(BatteryLow),
+                    UnmappedProperties: Others(Gas, Battery, BatteryLow));
+            case DeviceType.Sensor:
+                return DescribeSensor(sourceId, name);
+            case DeviceType.SceneController:
+                var channels = ZhaRemote.ChannelsOf(_device);
+                return new DiscoveredSceneControllerDevice(sourceId, name, null,
+                    [.. channels.SelectMany(channel => channel.AvailableEventTypes).Distinct(StringComparer.Ordinal)],
+                    Others(Battery, BatteryLow), Number(Battery), Toggle(BatteryLow), channels);
+            default:
+                return new DiscoveredUnknownDevice(sourceId, name, null, Others());
         }
-        if (endpoints.Any(endpoint => endpoint.Inputs.Contains(ZhaClusters.DoorLock)))
-        {
-            return new DiscoveredLockDevice(sourceId, name, null,
-                new DiscoveredEnumFeature(LockState, "Lock state", IsControllable: true, [LockStateTokens.Locked, LockStateTokens.Unlocked]),
-                Number(Battery), Toggle(BatteryLow), Others(Battery, BatteryLow));
-        }
-        if (endpoints.Any(endpoint => endpoint.Inputs.Contains(ZhaClusters.Thermostat))) return DescribeClimate(sourceId, name);
-        if (endpoints.Any(ZhaDevices.IsLight)) return DescribeLight(sourceId, name);
-        if (Has(State)) return DescribeSwitch(sourceId, name, endpoints);
-        if (Has(Smoke) || Has(CarbonMonoxide))
-        {
-            return new DiscoveredSmokeCoDetectorDevice(sourceId, name, null, Toggle(Smoke), Toggle(CarbonMonoxide),
-                BatteryLevel: Number(Battery), BatteryLow: Toggle(BatteryLow),
-                UnmappedProperties: Others(Smoke, CarbonMonoxide, Battery, BatteryLow));
-        }
-        if (_readings.Any(reading => reading.Rule.Key is not (Battery or BatteryLow or Tamper or Alarm))) return DescribeSensor(sourceId, name);
-        if (ZhaRemote.ChannelsOf(_device) is { Count: > 0 } channels)
-        {
-            return new DiscoveredSceneControllerDevice(sourceId, name, null,
-                [.. channels.SelectMany(channel => channel.AvailableEventTypes).Distinct(StringComparer.Ordinal)],
-                Others(Battery, BatteryLow), Number(Battery), Toggle(BatteryLow), channels);
-        }
-        return new DiscoveredUnknownDevice(sourceId, name, null, Others());
     }
 
     private DiscoveredLightDevice DescribeLight(string sourceId, string name)
@@ -120,12 +145,12 @@ internal sealed class ZhaDeviceProfile
         var modes = new List<string> { ClimateModeTokens.SystemOff };
         if (Has(HeatingSetpoint)) modes.Add(ClimateModeTokens.Heat);
         if (Has(CoolingSetpoint)) modes.Add(ClimateModeTokens.Cool);
-        if (Has(HeatingSetpoint) && Has(CoolingSetpoint)) modes.Add(ClimateModeTokens.Auto);
+        if (Tuya is null ? Has(HeatingSetpoint) && Has(CoolingSetpoint) : Tuya.Datapoints.Any(datapoint => datapoint.Reading == SystemMode && datapoint.Values?.ContainsKey("auto") == true)) modes.Add(ClimateModeTokens.Auto);
         return new DiscoveredClimateDevice(sourceId, name, null,
             CurrentTemperature: Number(LocalTemperature),
             TargetTemperature: Number(TargetKey, controllable: true),
-            Mode: new DiscoveredEnumFeature(Mode, "Mode", IsControllable: true, modes),
-            RunningState: new DiscoveredEnumFeature(Running, "Running state", IsControllable: false,
+            Mode: new DiscoveredEnumFeature(Mode, "Mode", IsControllable: Tuya is null || TuyaReadings.CanSet(Tuya, SystemMode), modes),
+            RunningState: !Has(RunningState) ? null : new DiscoveredEnumFeature(Running, "Running state", IsControllable: false,
                 [ClimateRunningStateTokens.Idle, ClimateRunningStateTokens.Heat, ClimateRunningStateTokens.Cool, ClimateRunningStateTokens.Fan]),
             BatteryLow: Toggle(BatteryLow),
             UnmappedProperties: Others(Battery, BatteryLow, Humidity),
@@ -137,18 +162,17 @@ internal sealed class ZhaDeviceProfile
 
     private string TargetKey => Has(HeatingSetpoint) ? HeatingSetpoint : CoolingSetpoint;
 
-    private TypedDiscoveredDevice DescribeSwitch(string sourceId, string name, List<ZhaEndpoint> endpoints)
+    private DiscoveredSwitchChannel[] Channels()
     {
         var bound = _readings.Where(reading => reading.Rule.Key == State).ToList();
-        var channels = bound.Select(reading => new DiscoveredSwitchChannel(
-            reading.Endpoint, bound.Count == 1 ? "Switch" : $"Channel {reading.Endpoint}", reading.Key, IsControllable: true)
-        {
-            SourceId = reading.Endpoint.ToString(CultureInfo.InvariantCulture),
-        }).ToArray();
-        return endpoints.Any(ZhaDevices.IsOutlet) || Has(Power) || Has(Energy)
-            ? new DiscoveredOutletDevice(sourceId, name, null, channels, Number(Power), Number(Voltage), Number(Current), Number(Energy),
-                Others(Power, Voltage, Current, Energy))
-            : new DiscoveredSwitchDevice(sourceId, name, null, channels, UnmappedProperties: Others());
+        return
+        [
+            .. bound.Select(reading => new DiscoveredSwitchChannel(
+                reading.Endpoint, bound.Count == 1 ? "Switch" : $"Channel {reading.Endpoint}", reading.Key, IsControllable: true)
+            {
+                SourceId = reading.Endpoint.ToString(CultureInfo.InvariantCulture),
+            }),
+        ];
     }
 
     private DiscoveredSensorDevice DescribeSensor(string sourceId, string name) => new(sourceId, name, null,
@@ -237,6 +261,13 @@ internal sealed class ZhaDeviceProfile
                 var relays = relay.Channels.Where(channel => values.Flag(channel.StateKey) is not null)
                     .Select(channel => new SwitchChannel(channel.Index, values.Flag(channel.StateKey)!.Value, channel.Name)).ToList();
                 return relays.Count == 0 ? null : new SwitchDevice(id, source, name, online, at, relays, UnmappedProperties: Others(relay, values));
+            case DiscoveredValveDevice valve:
+                return values.Flag(Open) is { } open
+                    ? new ValveDevice(id, source, name, online, at, open, BatteryLow: values.Flag(BatteryLow), UnmappedProperties: Others(valve, values))
+                    : null;
+            case DiscoveredGasDetectorDevice detector:
+                return new GasDetectorDevice(id, source, name, online, at, values.Flag(Gas), BatteryLevel: values[Battery],
+                    BatteryLow: values.Flag(BatteryLow), UnmappedProperties: Others(detector, values));
             case DiscoveredSmokeCoDetectorDevice detector:
                 return new SmokeCoDetectorDevice(id, source, name, online, at, values.Flag(Smoke), values.Flag(CarbonMonoxide),
                     BatteryLevel: values[Battery], BatteryLow: values.Flag(BatteryLow), UnmappedProperties: Others(detector, values));

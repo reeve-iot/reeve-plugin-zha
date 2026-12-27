@@ -31,7 +31,7 @@ COPY LICENSE /usr/share/licenses/reeve/LICENSE
 RUN --mount=type=bind,source=tools/third-party-notices/os-packages.sh,target=/tmp/os-packages.sh \
     --mount=type=bind,source=tools/third-party-notices/alpine-licenses,target=/tmp/alpine-licenses \
     --mount=type=bind,source=tools/third-party-notices/alpine-packages,target=/tmp/alpine-packages \
-    apk add --no-cache ca-certificates tini && \
+    apk add --no-cache ca-certificates tini tzdata && \
     mkdir -p /var/lib/zha && \
     OS_PACKAGES_ALPINE_LICENSES=/tmp/alpine-licenses OS_PACKAGES_ALPINE_PACKAGES=/tmp/alpine-packages \
         sh /tmp/os-packages.sh /usr/share/doc/reeve/OS-PACKAGES.md
