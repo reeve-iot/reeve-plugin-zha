@@ -1,13 +1,16 @@
 import argparse
 import asyncio
+import fcntl
 import json
 import os
 import pty
 import struct
+import termios
 import tty
 
 SREQ, AREQ, SRSP = 0x20, 0x40, 0x60
 SYS, AF, ZDO, UTIL, APP = 0x01, 0x04, 0x05, 0x07, 0x0F
+PORT_RELEASE_SECONDS = 0.1
 COORDINATOR_IEEE = 0x00124B0011223344
 
 
@@ -422,6 +425,12 @@ class Parser:
             self.receive(frame[1], frame[2], frame[3:])
 
 
+async def release_closed_port(secondary):
+    while True:
+        fcntl.ioctl(secondary, termios.TIOCNXCL)
+        await asyncio.sleep(PORT_RELEASE_SECONDS)
+
+
 async def main():
     arguments = argparse.ArgumentParser()
     arguments.add_argument("devices")
@@ -445,7 +454,7 @@ async def main():
 
     server = await asyncio.start_server(control, "127.0.0.1", 0)
     print(json.dumps({"port": os.ttyname(secondary), "control": server.sockets[0].getsockname()[1]}), flush=True)
-    await server.serve_forever()
+    await asyncio.gather(server.serve_forever(), release_closed_port(secondary))
 
 
 asyncio.run(main())

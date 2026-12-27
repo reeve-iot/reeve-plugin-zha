@@ -52,7 +52,8 @@ The solution holds the first two. The simulator suite builds `zigbee-radio` firs
 
 `Simulator/coordinator.py` plays a Z-Stack 3 coordinator on a pseudo-terminal, written from the public protocol and
 without code of the library. `Simulator/network.json` describes its devices. The coordinator keeps its memory in a file,
-so a test can restart the adapter. Tests instruct it over a local TCP port: set a value and report it, send a command,
+so a test can restart the adapter. A real port is free again when its
+program ends, a pseudo-terminal keeps its exclusive lock; the simulator therefore lifts that lock all the time. Tests instruct it over a local TCP port: set a value and report it, send a command,
 fall silent, refuse, join, leave. `Simulator/check.py` checks the simulator alone.
 
 To test an image, name it in `ZHA_ADAPTER_IMAGE`:
