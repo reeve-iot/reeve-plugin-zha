@@ -13,8 +13,9 @@ Reset the coordinator with its own tool or use a second one, then pair the devic
 **Is this Home Assistant's ZHA?**
 It has the same purpose, and its own code.
 
-**Does the plugin itself access the USB port?**
-No. Reeve deploys the adapter as a workload on the node with the coordinator and gives only that container the device.
+**Does the plugin itself access the coordinator?**
+No. Reeve deploys the adapter as a workload. For a coordinator on USB it runs on that node, and only its container gets
+the device.
 
 **Why does a remote control show single clicks although I pressed "off"?**
 Zigbee remotes send commands, not buttons. Each command counts as a button: 0 is on or toggle, 1 is off, 2 is brighter,

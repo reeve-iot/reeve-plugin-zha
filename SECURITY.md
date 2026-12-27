@@ -23,7 +23,10 @@ Security fixes go into the newest release. Upgrade to it before reporting a prob
   acceptable.
 - The adapter talks to the backend over an outbound workload session, authenticated with a per-instance bearer token
   that Reeve issues. The token is sent as a header only and read again on every connect.
-- The radio process has no network interface. It talks to the adapter over its standard input and output only.
+- The radio process opens no port. It talks to the adapter over its standard input and output, and to a coordinator in
+  the network over an outbound TCP connection.
+- That TCP connection has neither encryption nor a password, and the network key crosses it. Whoever reaches the
+  coordinator's port controls the Zigbee network, so keep it in a network segment that only trusted machines reach.
 
 ## The network key
 

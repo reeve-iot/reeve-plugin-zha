@@ -3,7 +3,7 @@
 ```text
 Reeve backend                          Node with the coordinator
 ┌──────────────────┐  workload gateway ┌──────────────────────────────────────┐
-│ Reeve.Plugins.Zha│◄─────────────────►│ Reeve.Adapters.Zha ◄─────► zigbee-radio ──► /dev/…
+│ Reeve.Plugins.Zha│◄─────────────────►│ Reeve.Adapters.Zha ◄─────► zigbee-radio ──► /dev/… or host:port
 └──────────────────┘      session      └────────────────  JSON lines  ────────┘
 ```
 
@@ -19,10 +19,13 @@ appending.
 
 ## The radio process
 
-The adapter starts `zigbee-radio <port> <directory> <channel>` with the network key in `ZIGBEE_NETWORK_KEY`, and removes
+The adapter starts `zigbee-radio <port> <directory> <channel>`, where the port is a path under `/dev` or
+`tcp://host:port`, with the network key in `ZIGBEE_NETWORK_KEY`, and removes
 the workload token and its own key variable from that environment. Requests go to standard input and events come from
 standard output, one JSON object per line; the log goes to standard error. The process ends when its standard input
-closes, on SIGTERM, and when the coordinator fails; it then sends `failed` with the reason.
+closes, on SIGTERM, and when the coordinator fails; it then sends `failed` with the reason. It asks the coordinator for
+its network every 60 seconds, so that a coordinator that vanished from the network without closing the connection is
+noticed too.
 
 The adapter starts it again after a pause that doubles from 1 to 60 seconds, and resets the pause once a run has lasted
 longer than a minute. A process that does not report a running network within 60 seconds is stopped. When the process

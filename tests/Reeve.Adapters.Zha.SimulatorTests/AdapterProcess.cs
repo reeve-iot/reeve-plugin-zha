@@ -20,7 +20,7 @@ internal sealed class AdapterProcess : IAsyncDisposable
 
     public IReadOnlyList<string> Output => _process.Output;
 
-    public static AdapterProcess Start(string serialPort, Uri gatewayUrl, Guid instanceId, string networkKey, Action changed)
+    public static AdapterProcess Start(string port, Uri gatewayUrl, Guid instanceId, string networkKey, Action changed)
     {
         var data = Directory.CreateTempSubdirectory("zha-adapter-");
         var environment = new Dictionary<string, string>
@@ -29,7 +29,7 @@ internal sealed class AdapterProcess : IAsyncDisposable
             ["REEVE_WORKLOAD_TOKEN"] = "simulator-workload-token",
             ["REEVE_INSTANCE_ID"] = instanceId.ToString(),
             ["REEVE_SPEC_HASH"] = "sha256:simulator",
-            ["Zha__SerialPort"] = serialPort,
+            [SimulatedCoordinator.IsInTheNetwork ? "Zha__NetworkAddress" : "Zha__SerialPort"] = port,
             ["Zha__NetworkKey"] = networkKey,
         };
 

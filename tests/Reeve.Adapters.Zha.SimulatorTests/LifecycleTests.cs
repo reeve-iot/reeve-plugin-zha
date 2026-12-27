@@ -99,6 +99,18 @@ public sealed class CoordinatorTests : OwnSimulation
     }
 
     [Fact]
+    public async Task Frames_damaged_on_the_serial_line_are_sent_again()
+    {
+        Assert.SkipUnless(SimulatedCoordinator.Kind.StartsWith("ember", StringComparison.Ordinal), "only this protocol repeats frames");
+        await Simulation.Coordinator.DamageAsync(2);
+
+        await SwitchPlugAsync(true);
+
+        await Simulation.StateAsync<OutletDevice>(Devices.Plug, plug => plug.Channels.Single().IsOn);
+        ((int)(await Simulation.Coordinator.AskAsync(new { action = "state" }))["undamaged"]!).Should().Be(0);
+    }
+
+    [Fact]
     public async Task Another_network_key_leaves_the_coordinators_network_alone()
     {
         await Simulation.StartAdapterAsync("0f1e2d3c4b5a69788796a5b4c3d2e1f0");

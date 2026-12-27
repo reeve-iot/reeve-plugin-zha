@@ -1,7 +1,7 @@
 {
   "pluginTypeId": "zha",
   "displayName": "Zigbee (ZHA)",
-  "description": "Pair and control Zigbee devices from Reeve with a USB Zigbee coordinator, without MQTT.",
+  "description": "Pair and control Zigbee devices from Reeve with a Zigbee coordinator on USB or in the network, without MQTT.",
   "version": "REPLACED_BY_CI",
   "dllAssetName": "Reeve.Plugins.Zha.dll",
   "sha256": "REPLACED_BY_CI",
@@ -101,6 +101,10 @@
             "from": "parameter:serialPort"
           },
           {
+            "name": "Zha__NetworkAddress",
+            "from": "parameter:networkAddress"
+          },
+          {
             "name": "Zha__NetworkKey",
             "from": "parameter:networkKey"
           },
@@ -114,17 +118,24 @@
             "name": "nodeSelector",
             "type": "nodeSelector",
             "displayName": "Zigbee node",
-            "description": "Node that holds the Zigbee USB coordinator, as key=value (for example reeve-iot.dev/has-zigbee-radio=true or kubernetes.io/hostname=worker02). The adapter mounts the serial device, so it must run on that node.",
-            "required": false,
-            "default": "reeve-iot.dev/has-zigbee-radio=true"
+            "description": "Node that holds the Zigbee USB coordinator, as key=value (for example reeve-iot.dev/has-zigbee-radio=true or kubernetes.io/hostname=worker02). Needed for a serial port. Leave it empty for a coordinator in the network.",
+            "required": false
           },
           {
             "name": "serialPort",
             "type": "devicePath",
             "displayName": "Serial port",
-            "description": "Path to the Zigbee coordinator (USB stick), under /dev.",
-            "required": true,
+            "description": "Path to the Zigbee coordinator (USB stick), under /dev. Leave it empty for a coordinator in the network.",
+            "required": false,
             "hint": "e.g. /dev/serial/by-id/usb-ITead_Sonoff_Zigbee..."
+          },
+          {
+            "name": "networkAddress",
+            "type": "text",
+            "displayName": "Network address",
+            "description": "Host and port of a Zigbee coordinator in the network. Leave it empty for a serial port.",
+            "required": false,
+            "hint": "e.g. 192.0.2.10:6638"
           },
           {
             "name": "networkKey",

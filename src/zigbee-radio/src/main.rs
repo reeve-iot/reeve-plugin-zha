@@ -2,6 +2,7 @@ mod network;
 mod protocol;
 mod store;
 mod values;
+mod watch;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,8 +12,8 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use zigbee_host::port::{self, FlowControl};
 use zigbee_host::{
-    install_code, probe, AnyAdapter, Device, Host, HostConfig, HostError, HostEvent, NcpKind,
-    StartMode, StartOutcome,
+    install_code, probe, Adapter, AnyAdapter, Device, Host, HostConfig, HostError, HostEvent,
+    NcpKind, StartMode, StartOutcome,
 };
 use zigbee_primitives::Ieee;
 use zigbee_zcl::defs::FieldKind;
@@ -82,7 +83,7 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), String> {
     let kind = detect(&path).await?;
     let io = port::open(&path, BAUD, FlowControl::None)
         .await
-        .map_err(|error| format!("The serial port {path} cannot be opened: {error}"))?;
+        .map_err(|error| format!("The coordinator at {path} cannot be opened: {error}"))?;
     let (adapter, adapter_events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
     let config = HostConfig {
         store_path: Some(devices),
@@ -106,7 +107,7 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), String> {
 async fn detect(path: &str) -> Result<NcpKind, String> {
     let found = probe::probe_any(path, BAUD)
         .await
-        .map_err(|error| format!("The serial port {path} cannot be used: {error}"))?
+        .map_err(|error| format!("The coordinator at {path} cannot be reached: {error}"))?
         .ok_or_else(|| format!("No Zigbee coordinator answered on {path}. Supported are Silicon Labs EmberZNet, Texas Instruments Z-Stack 3 and ConBee or RaspBee at {BAUD} baud."))?;
     if found.supported {
         Ok(found.kind)
@@ -136,6 +137,8 @@ async fn serve(
 ) -> Result<(), String> {
     let mut requests = BufReader::new(tokio::io::stdin()).lines();
     let mut vendor_frame = false;
+    let silence = watch::until_silent(|| async { host.adapter().network_info().await.map(|_| ()) });
+    tokio::pin!(silence);
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     loop {
         tokio::select! {
@@ -150,6 +153,7 @@ async fn serve(
                 Ok(Some(line)) => accept(host, &line, events),
                 _ => return Ok(()),
             },
+            reason = &mut silence => return Err(format!("The coordinator stopped answering: {reason}.")),
             _ = terminate.recv() => return Ok(()),
         }
     }

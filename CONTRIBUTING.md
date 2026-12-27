@@ -50,11 +50,21 @@ The solution holds the first two. The simulator suite builds `zigbee-radio` firs
 
 ### Simulated coordinator
 
-`Simulator/coordinator.py` plays a Z-Stack 3 coordinator on a pseudo-terminal, written from the public protocol and
-without code of the library. `Simulator/network.json` describes its devices. The coordinator keeps its memory in a file,
-so a test can restart the adapter. A real port is free again when its
-program ends, a pseudo-terminal keeps its exclusive lock; the simulator therefore lifts that lock all the time. Tests instruct it over a local TCP port: set a value and report it, send a command,
-fall silent, refuse, join, leave. `Simulator/check.py` checks the simulator alone.
+`Simulator/coordinator.py` plays a coordinator on a pseudo-terminal or a TCP port, written without code of the library:
+`znp.py` a Z-Stack 3 coordinator from the public protocol, `ezsp.py` an EmberZNet one with the frame layouts of
+zigbee-herdsman's driver. `devices.py` and `Simulator/network.json` hold the devices, which both share. The coordinator
+keeps its memory in a file, so it survives a restart. After a program ends, a pseudo-terminal keeps its exclusive lock;
+the simulator therefore lifts that lock all the time. Tests instruct it over a local TCP port: set a value and report
+it, send a command, fall silent, refuse, join, leave. `Simulator/check.py` checks the simulator alone.
+
+`ZHA_SIMULATED_COORDINATOR` chooses the coordinator: `z-stack` (the default), `ember-7` or `ember-8`.
+`ZHA_SIMULATED_CONNECTION=network` connects it over TCP instead of a serial port. Run the suite for each coordinator:
+
+```bash
+for coordinator in z-stack ember-7 ember-8; do
+  ZHA_SIMULATED_COORDINATOR=$coordinator dotnet test tests/Reeve.Adapters.Zha.SimulatorTests -c Release
+done
+```
 
 To test an image, name it in `ZHA_ADAPTER_IMAGE`:
 

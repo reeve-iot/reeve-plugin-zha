@@ -1,8 +1,12 @@
+using System.Globalization;
+
 namespace Reeve.Adapters.Zha;
 
 public sealed class ZhaAdapterOptions
 {
     public string SerialPort { get; set; } = string.Empty;
+
+    public string NetworkAddress { get; set; } = string.Empty;
 
     public string RadioExecutable { get; set; } = "/opt/zigbee-radio/zigbee-radio";
 
@@ -25,8 +29,21 @@ public sealed class ZhaAdapterOptions
     public string? ApiSchema { get; set; }
 
     public string? ConfigurationError =>
-        string.IsNullOrWhiteSpace(SerialPort) ? "No serial port is configured."
+        string.IsNullOrWhiteSpace(SerialPort) && string.IsNullOrWhiteSpace(NetworkAddress) ? "Neither a serial port nor a network address is configured."
+        : !string.IsNullOrWhiteSpace(SerialPort) && !string.IsNullOrWhiteSpace(NetworkAddress) ? "Both a serial port and a network address are configured. Keep the one the coordinator uses."
+        : !string.IsNullOrWhiteSpace(NetworkAddress) && !IsHostAndPort(NetworkAddress) ? $"The network address {NetworkAddress} is not a host and a port, such as coordinator.example:6638."
         : NetworkKey.Length != 32 || !NetworkKey.All(char.IsAsciiHexDigit) ? "The network key is not 32 hexadecimal characters."
         : Channel is < 11 or > 26 ? $"Zigbee channel {Channel} is not between 11 and 26."
         : null;
+
+    internal string Coordinator => string.IsNullOrWhiteSpace(NetworkAddress) ? SerialPort.Trim() : $"tcp://{NetworkAddress.Trim()}";
+
+    private static bool IsHostAndPort(string address)
+    {
+        var separator = address.LastIndexOf(':');
+        return separator > 0
+            && Uri.CheckHostName(address[..separator].Trim()) is not UriHostNameType.Unknown
+            && ushort.TryParse(address[(separator + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+            && port > 0;
+    }
 }

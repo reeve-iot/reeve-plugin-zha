@@ -6,15 +6,21 @@ namespace Reeve.Adapters.Zha.SimulatorTests;
 
 public sealed class SimulatedCoordinator : IAsyncDisposable
 {
+    private const string KindVariable = "ZHA_SIMULATED_COORDINATOR";
+
     private readonly ChildProcess _process;
     private readonly DirectoryInfo _storage;
 
     private SimulatedCoordinator(ChildProcess process, DirectoryInfo storage, string port, int control)
     {
-        (_process, _storage, SerialPort, ControlPort) = (process, storage, port, control);
+        (_process, _storage, Port, ControlPort) = (process, storage, port, control);
     }
 
-    public string SerialPort { get; }
+    public static string Kind { get; } = Environment.GetEnvironmentVariable(KindVariable) is { Length: > 0 } kind ? kind : "z-stack";
+
+    public static bool IsInTheNetwork { get; } = Environment.GetEnvironmentVariable("ZHA_SIMULATED_CONNECTION") == "network";
+
+    public string Port { get; }
 
     private int ControlPort { get; }
 
@@ -25,7 +31,7 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
         var storage = Directory.CreateTempSubdirectory("zigbee-coordinator-");
         var ready = new TaskCompletionSource<JsonNode>(TaskCreationOptions.RunContinuationsAsynchronously);
         var process = ChildProcess.Start("python3",
-            [Path.Combine(BuildOutput.Simulator, "coordinator.py"), Path.Combine(BuildOutput.Simulator, "network.json"), "--storage", Path.Combine(storage.FullName, "nv.json")],
+            [Path.Combine(BuildOutput.Simulator, "coordinator.py"), Path.Combine(BuildOutput.Simulator, "network.json"), "--storage", Path.Combine(storage.FullName, "nv.json"), "--coordinator", Kind, .. IsInTheNetwork ? new[] { "--network" } : []],
             new Dictionary<string, string>(), line =>
             {
                 if (line.StartsWith('{')) ready.TrySetResult(JsonNode.Parse(line)!);
@@ -52,6 +58,8 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
         AskAsync(new { action = "send", ieee, cluster = cluster.ToString("x4"), command, body, server });
 
     public Task SilenceAsync(string ieee, bool value) => AskAsync(new { action = "silent", ieee, value });
+
+    public Task DamageAsync(int frames) => AskAsync(new { action = "damage", frames });
 
     public Task RefuseAsync(string ieee, int? status) => AskAsync(new { action = "refuse", ieee, value = status });
 

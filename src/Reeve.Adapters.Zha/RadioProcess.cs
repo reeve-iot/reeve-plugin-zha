@@ -29,7 +29,7 @@ internal sealed class RadioProcessFactory(ZhaAdapterOptions options, ILogger<Rad
     internal static ProcessStartInfo BuildStartInfo(ZhaAdapterOptions options)
     {
         var start = new ProcessStartInfo(options.RadioExecutable,
-            [options.SerialPort, options.DataDirectory, options.Channel.ToString(CultureInfo.InvariantCulture)])
+            [options.Coordinator, options.DataDirectory, options.Channel.ToString(CultureInfo.InvariantCulture)])
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

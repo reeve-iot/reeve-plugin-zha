@@ -2,25 +2,30 @@
 
 ## Installing
 
-1. Put the coordinator into a node and find its path under `/dev/serial/by-id/`. Paths such as `/dev/ttyUSB0` can change
-   when devices are plugged in.
-2. Label the node, for example `reeve-iot.dev/has-zigbee-radio=true`.
-3. Create a network key and keep a copy of it in a safe place:
+1. Connect the coordinator:
+   - On USB: put it into a node, find its path under `/dev/serial/by-id/`, and label the node, for example
+     `reeve-iot.dev/has-zigbee-radio=true`. Paths such as `/dev/ttyUSB0` can change when devices are plugged in.
+   - In the network: find the host and port of its Zigbee radio on the coordinator's own web page, and give it a fixed
+     address. Connect it by cable. The connection has neither encryption nor a password, and the network key crosses
+     it, so keep the coordinator in a network segment that only trusted machines reach.
+2. Create a network key and keep a copy of it in a safe place:
 
    ```bash
    openssl rand -hex 16
    ```
 
-4. Install the plugin, create an instance and deploy its workload **Zigbee adapter** with these parameters:
+3. Install the plugin, create an instance and deploy its workload **Zigbee adapter** with these parameters:
 
 | Parameter | Required | Default | Meaning |
 |---|---|---|---|
-| `nodeSelector` | no | `reeve-iot.dev/has-zigbee-radio=true` | The node that holds the coordinator. |
-| `serialPort` | yes | none | The coordinator's path under `/dev`. |
+| `nodeSelector` | on USB | none | The label of the node that holds the coordinator. |
+| `serialPort` | on USB | none | The coordinator's path under `/dev`. |
+| `networkAddress` | in the network | none | The coordinator's host and port, such as `192.0.2.10:6638`. |
 | `networkKey` | yes | none | 32 hexadecimal characters. Reeve stores it as a password. |
 | `channel` | no | `15` | Zigbee channel from 11 to 26, used when the network is formed. |
 
-The adapter finds out by itself which kind of coordinator is on the port, always at 115200 baud. This takes a few
+Fill in either `serialPort` or `networkAddress`. The adapter finds out by itself which kind of coordinator answers, on USB
+always at 115200 baud. This takes a few
 seconds at every start. The health of the plugin instance shows whether the coordinator runs, and if not, why.
 
 The adapter runs as root because it opens the serial device.
@@ -69,7 +74,7 @@ A device that leaves by itself, for example because it was reset, becomes unavai
   does not answer, and is asked again every 5 minutes or more.
 - A battery device is never asked. It counts as offline after 25 hours without a word, because it may report its battery
   only every 17 hours. Until it first speaks after a restart of the adapter, Reeve is told nothing about it.
-- When the coordinator is lost, every device is offline.
+- When the coordinator is lost, every device is offline. The adapter asks it for a sign of life every minute.
 
 ## Data and backup
 
@@ -90,9 +95,11 @@ If `devices.json` is empty, the adapter refuses to start and says so, instead of
 
 | Health or message | Cause and remedy |
 |---|---|
-| `No Zigbee coordinator answered` | Wrong port, unsupported firmware, or another program uses the port. |
+| `No Zigbee coordinator answered` | Wrong port or address, unsupported firmware, or another program uses the port. |
 | `The coordinator's firmware is not supported` | Update the firmware of the coordinator. |
 | `The coordinator already runs another Zigbee network` | See [the network key](#the-network-key). |
+| `Neither a serial port nor a network address`, `Both a serial port and a network address` | Fill in exactly one of them. |
+| `The coordinator at … cannot be reached` | The path or address is wrong, or the coordinator has no power. |
 | `The network key is not 32 hexadecimal characters` | Enter the key again. |
 | `The device did not confirm the command in time` | The device has no power, is out of range, or sleeps. |
 | Power or energy is missing | The device has not told its scale yet. The adapter asks again when it next hears the device, after 5 minutes at the earliest. |

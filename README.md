@@ -1,6 +1,6 @@
 # Zigbee for Reeve (ZHA)
 
-Zigbee devices in Reeve through a USB coordinator, without MQTT and without Zigbee2MQTT.
+Zigbee devices in Reeve through a coordinator on USB or in the network, without MQTT and without Zigbee2MQTT.
 
 It is named `zha` because it plays the same role in Reeve as the `zha` integration does in Home Assistant. It is Reeve's
 own plugin: it contains no code of that integration or of the libraries it is built on.
@@ -17,7 +17,7 @@ own plugin: it contains no code of that integration or of the libraries it is bu
 ## What you need
 
 - Reeve on SDK 1.16.0 or later, with the permissions `workloads.deploy` and `workloads.command`.
-- A coordinator on a node that Reeve deploys workloads to, at a path under `/dev`:
+- A coordinator, either on USB at a node that Reeve deploys workloads to, or in the network at a host and port:
 
 | Coordinator | Firmware |
 |---|---|
