@@ -2,8 +2,8 @@
 
 Zigbee devices in Reeve through a USB coordinator, without MQTT and without Zigbee2MQTT. The plugin type id is `zha`.
 
-This is Reeve's own plugin. Despite the similar name, it contains no code of Home Assistant's `zha` integration or of the
-libraries that integration is built on.
+It is named `zha` because it plays the same role in Reeve as the `zha` integration does in Home Assistant. It is Reeve's
+own plugin: it contains no code of that integration or of the libraries it is built on.
 
 The repository holds only the simulated coordinator so far. There is no plugin to install yet.
 
