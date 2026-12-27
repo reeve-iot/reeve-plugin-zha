@@ -35,11 +35,13 @@ extended PAN id and key; the PAN id is taken from the coordinator, because a net
 
 `network.json` in the adapter's volume records the extended PAN id of the network, whether it has been formed, and the
 former ones, whose keys are refused. A network may be formed only while the volume knows neither a formed network nor a
-device. It also keeps the highest frame counter of the network, which the process reads at the start and every
-hour; a lower one is reported. While forming is not allowed, the radio process examines each command to the coordinator and stops before one that would
-form or erase a network, so that a coordinator that wrongly reports no network loses nothing. The action **Start a new
-Zigbee network** starts the process once with the additional argument `new-network`: it first makes sure that the
-coordinator holds no network, then forgets the devices and forms the new one.
+device. It also keeps the highest frame counter of the network, which the process reads at the start and every hour; a
+lower one is reported. EmberZNet keeps that counter over a reset only after it has resumed the network, so the process
+connects to such a coordinator anew right after forming, before any device can join. While forming is not allowed, the
+radio process examines each command to the coordinator and stops before one that would form or erase a network, so that
+a coordinator that wrongly reports no network loses nothing. The action **Start a new Zigbee network** starts the
+process once with the additional argument `new-network`: it first makes sure that the coordinator holds no network, then
+forgets the devices and forms the new one.
 
 A frame with a manufacturer code is ignored, because its attribute numbers overlap the standard ones. A value that
 Zigbee defines as invalid is sent as `null` and removes the reading.

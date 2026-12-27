@@ -278,6 +278,17 @@ public sealed class NetworkIdentityTests : OwnSimulation
     }
 
     [Fact]
+    public async Task Devices_still_listen_after_the_first_restart_of_the_coordinator_that_formed_the_network()
+    {
+        await SwitchPlugAsync(true);
+
+        await RestartAsync();
+
+        await SwitchPlugAsync(false);
+        await Simulation.HealthAsync(PluginHealthStatus.Healthy);
+    }
+
+    [Fact]
     public async Task A_frame_counter_that_fell_back_is_named()
     {
         await SwitchPlugAsync(true);

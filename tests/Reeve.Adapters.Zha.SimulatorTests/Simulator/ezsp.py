@@ -173,33 +173,38 @@ class EmberCoordinator(Network):
             0x00B1: self.clear_keys, 0x010F: self.export_link_key, 0x0111: self.import_transient_key,
             0x0114: self.export_key, 0x0116: self.get_key_info,
         }
+        self.stored_counter = 0
         self.restart()
         super().__init__(devices, storage)
 
     def load(self, memory):
         self.parameters = bytes.fromhex(memory.get("parameters", ""))
         self.key = bytes.fromhex(memory.get("key", ""))
-        self.counter = memory.get("counter", 0)
+        self.counter = self.stored_counter = memory.get("counter", 0)
 
     def save(self):
-        return {"parameters": self.parameters.hex(), "key": self.key.hex(), "counter": self.counter}
+        return {"parameters": self.parameters.hex(), "key": self.key.hex(), "counter": self.stored_counter}
 
     def erase(self):
         self.parameters = self.key = b""
-        self.counter = 0
+        self.counter = self.stored_counter = 0
 
     def count(self):
         self.counter += 1
+        if self.resumed:
+            self.stored_counter = self.counter
         return self.counter
 
     def rewind(self):
-        self.counter = 0
+        self.counter = self.stored_counter = 0
 
     def move(self):
         self.parameters = self.parameters[:8] + bytes(byte ^ 0x5A for byte in self.parameters[8:10]) + self.parameters[10:]
 
     def restart(self):
         self.running = False
+        self.resumed = False
+        self.counter = self.stored_counter
         self.permit = False
         self.latest = 0
         self.negotiated = False
@@ -271,6 +276,7 @@ class EmberCoordinator(Network):
         denied, self.denied = self.denied, False
         if not self.parameters or denied:
             return self.status(NOT_JOINED)
+        self.resumed = True
         self.after.append(self.start)
         return self.status(OK)
 

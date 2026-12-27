@@ -119,7 +119,7 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
         store.check_replacement()?;
         kind = detect(path).await?;
         match start(path, kind, &settings, &store, false).await {
-            Ok((host, _, _)) => stop(&host).await,
+            Ok(running) => stop(&running.host).await,
             Err(Problem::NetworkLost { .. }) => {}
             Err(problem) => return Err(problem),
         }
@@ -133,11 +133,12 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
         }
     }
 
-    let (host, received, left) = start(path, kind, &settings, &store, may_form).await?;
+    let running = start(path, kind, &settings, &store, may_form).await?;
     if let Err(error) = store.finish() {
         tracing::error!(%error, "recording that the network was formed");
     }
-    let result = serve(&host, received, left, &mut store, events)
+    let host = running.host.clone();
+    let result = serve(running, &mut store, events)
         .await
         .map_err(Problem::from);
     stop(&host).await;
@@ -150,11 +151,30 @@ async fn stop(host: &Host<Coordinator>) {
     }
 }
 
-type Running = (
-    Host<Coordinator>,
-    UnboundedReceiver<HostEvent>,
-    UnboundedReceiver<Ieee>,
-);
+struct Running {
+    host: Host<Coordinator>,
+    received: UnboundedReceiver<HostEvent>,
+    left: UnboundedReceiver<Ieee>,
+    formed: bool,
+}
+
+async fn form_before_devices_listen(
+    path: &str,
+    kind: NcpKind,
+    settings: &NetworkSettings,
+) -> Result<bool, Problem> {
+    let (io, _) = Guarded::new(open(path).await?, kind, true);
+    let (adapter, _events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
+    let mode = StartMode::Normal {
+        settings: settings.clone(),
+        replace_other: false,
+    };
+    match adapter.start(mode).await {
+        Ok((outcome, _)) => Ok(outcome == StartOutcome::Formed),
+        Err(HostError::NetworkMismatch { .. }) => Ok(false),
+        Err(error) => Err(describe(error).into()),
+    }
+}
 
 async fn start(
     path: &str,
@@ -166,6 +186,12 @@ async fn start(
     let mut settings = settings.clone();
     let mut may_form = may_form;
     let mut other_pan_id = false;
+    let formed = may_form
+        && kind == NcpKind::Ezsp
+        && form_before_devices_listen(path, kind, &settings).await?;
+    if formed {
+        may_form = false;
+    }
     loop {
         let io = open(path).await?;
         let (io, stopped) = Guarded::new(io, kind, may_form);
@@ -185,7 +211,14 @@ async fn start(
             replace_other: false,
         };
         let error = match Host::start(coordinator, adapter_events, mode, config).await {
-            Ok((host, received)) => return Ok((host, received, left)),
+            Ok((host, received)) => {
+                return Ok(Running {
+                    host,
+                    received,
+                    left,
+                    formed,
+                })
+            }
             Err(error) => error,
         };
         if stopped.load(Ordering::SeqCst) {
@@ -246,12 +279,17 @@ fn describe(error: HostError) -> String {
 }
 
 async fn serve(
-    host: &Host<Coordinator>,
-    mut received: UnboundedReceiver<HostEvent>,
-    mut left: UnboundedReceiver<Ieee>,
+    running: Running,
     store: &mut Store,
     events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
+    let Running {
+        host,
+        mut received,
+        mut left,
+        formed,
+    } = running;
+    let host = &host;
     let asked = Arc::<Requests>::default();
     let mut requests = BufReader::new(tokio::io::stdin()).lines();
     let mut count = tokio::time::interval(COUNTER_INTERVAL);
@@ -282,7 +320,7 @@ async fn serve(
                     }
                 }
                 Some(HostEvent::Attributes { .. } | HostEvent::Command { .. }) if vendor_frame => {}
-                Some(event) => forward(host, event, events),
+                Some(event) => forward(host, formed, event, events),
                 None => return Err("The coordinator connection ended.".into()),
             },
             line = requests.next_line() => match line {
@@ -314,7 +352,12 @@ fn is_vendor_specific(frame: &[u8]) -> bool {
     frame.first().is_some_and(|control| control & 0x04 != 0)
 }
 
-fn forward(host: &Host<Coordinator>, event: HostEvent, events: &UnboundedSender<Event>) {
+fn forward(
+    host: &Host<Coordinator>,
+    formed: bool,
+    event: HostEvent,
+    events: &UnboundedSender<Event>,
+) {
     let send = |event| {
         let _ = events.send(event);
     };
@@ -334,7 +377,7 @@ fn forward(host: &Host<Coordinator>, event: HostEvent, events: &UnboundedSender<
                 kind: adapter.kind.into(),
                 firmware: adapter.firmware,
                 channel: network.channel,
-                formed: outcome == StartOutcome::Formed,
+                formed: formed || outcome == StartOutcome::Formed,
                 devices: known.len(),
             });
             for device in &known {
