@@ -128,9 +128,10 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
     {
         ArgumentNullException.ThrowIfNull(message);
         if (ReadDevice(message) is not { } device) return;
+        var known = _devices.TryGetValue(SourceIdOf(device.Ieee), out var before) ? before.Profile.Device.Traits : null;
         var tracked = Track(device);
         await _host.DeviceEvents.DeviceDiscoveredAsync(tracked.Profile.Description, cancellationToken);
-        await PublishStateAsync(tracked, null, cancellationToken);
+        if (known is not null && !SameTraits(known, device.Traits)) await PublishStateAsync(tracked, cancellationToken);
     }
 
     public Task IngestDeviceStateAsync(DeviceStateMessage message, CancellationToken cancellationToken = default)
@@ -152,15 +153,19 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
         if (ReadText(message, ZhaTelemetryKeys.Event) is { } received) return PublishEventAsync(tracked, received, message.Timestamp, cancellationToken);
         if (ReadReadings(message) is not { } readings) return Task.CompletedTask;
         tracked.Readings = readings;
-        return PublishStateAsync(tracked, message.Timestamp, cancellationToken);
+        tracked.ReadAt = message.Timestamp;
+        return PublishStateAsync(tracked, cancellationToken);
     }
 
-    private async Task PublishStateAsync(Tracked tracked, DateTimeOffset? at, CancellationToken cancellationToken)
+    private async Task PublishStateAsync(Tracked tracked, CancellationToken cancellationToken)
     {
         if (tracked.Readings is not { } readings) return;
-        var (state, json) = tracked.Profile.Read(readings, tracked.Online ?? true, at);
+        var (state, json) = tracked.Profile.Read(readings, tracked.Online ?? true, tracked.ReadAt);
         if (state is not null) await _host.DeviceEvents.DeviceStateChangedAsync(state.SourceId, state, json, cancellationToken);
     }
+
+    private static bool SameTraits(IReadOnlyDictionary<string, double> one, IReadOnlyDictionary<string, double> other) =>
+        one.Count == other.Count && one.All(trait => other.TryGetValue(trait.Key, out var value) && value.Equals(trait.Value));
 
     private async Task PublishEventAsync(Tracked tracked, string payload, DateTimeOffset? at, CancellationToken cancellationToken)
     {
@@ -271,6 +276,8 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
         public ZhaDeviceProfile Profile { get; set; } = profile;
 
         public Dictionary<string, double>? Readings { get; set; }
+
+        public DateTimeOffset? ReadAt { get; set; }
 
         public bool? Online { get; set; }
 

@@ -51,7 +51,9 @@ public sealed partial class ZhaPlugin : IAdapterObservationConsumer, IAdapterObs
         if (!_devices.TryGetValue(sourceId, out var tracked)) return;
         if (ReadFlag(message, ZhaTelemetryKeys.Removed) is not null) _devices.TryRemove(sourceId, out _);
         if (ReadFlag(message, ZhaTelemetryKeys.Reachable) is { } reachable) tracked.Online = reachable;
-        if (ReadReadings(message) is { } readings) tracked.Readings = readings;
+        if (ReadReadings(message) is not { } readings) return;
+        tracked.Readings = readings;
+        tracked.ReadAt = message.Timestamp;
     }
 
     public ValueTask OnObservationGapAsync(AdapterObservationGap gap, CancellationToken ct)

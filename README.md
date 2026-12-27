@@ -9,9 +9,9 @@ The repository holds only the simulated coordinator so far. There is no plugin t
 
 ## Simulated coordinator
 
-`tests/simulator/coordinator.py` plays a Z-Stack coordinator with two devices on a pseudo-terminal. It shares no
+`tests/Reeve.Adapters.Zha.SimulatorTests/Simulator/coordinator.py` plays a Z-Stack coordinator and its devices on a pseudo-terminal. It shares no
 protocol code with the adapter. Its own check needs only Python 3 on Linux:
 
 ```bash
-python3 tests/simulator/check.py
+python3 tests/Reeve.Adapters.Zha.SimulatorTests/Simulator/check.py
 ```

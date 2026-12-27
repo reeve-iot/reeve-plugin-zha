@@ -55,6 +55,7 @@ class Device:
             for cluster, attributes in spec["clusters"].items()
         }
         self.joined = False
+        self.waits = spec.get("waits", False)
         self.silent = False
         self.refuse = None
         self.commands = []
@@ -227,7 +228,7 @@ class Coordinator:
             self.permit = data[3] > 0
             if self.permit:
                 for device in self.devices:
-                    if not device.joined:
+                    if not device.joined and not device.waits:
                         self.join(device)
         elif command == 0x28:
             destination, sequence, cluster, length = struct.unpack_from("<HBHB", data)
@@ -311,12 +312,24 @@ class Coordinator:
                                              else b"\x00" + bytes([item.kind]) + item.encoded())
             answer(0x01, records)
         elif command == 0x02:
-            answer(0x04, b"\x00")
+            self.write_attribute(device, cluster, answer, body)
         elif command == 0x06:
             device.reporting.append(f"{cluster:04x}")
             answer(0x07, b"\x00")
         elif command not in (0x01, 0x04, 0x07, 0x0A, 0x0B):
             answer(0x0B, bytes([command, 0x81]))
+
+    def write_attribute(self, device, cluster, answer, body):
+        attribute, kind = struct.unpack_from("<HB", body)
+        item = device.clusters.get(cluster, {}).get(attribute)
+        if item is None or item.kind != kind:
+            answer(0x04, (b"\x86" if item is None else b"\x8d") + u16(attribute))
+            return
+        if device.refuse is not None:
+            answer(0x04, bytes([device.refuse]) + u16(attribute))
+            return
+        item.value = int.from_bytes(body[3:], "little", signed=kind in (0x28, 0x29, 0x2A))
+        answer(0x04, b"\x00")
 
     def cluster_command(self, device, cluster, sequence, command, body, control):
         device.commands.append({"cluster": f"{cluster:04x}", "command": command, "body": body.hex()})
@@ -370,6 +383,10 @@ class Coordinator:
             body = bytes.fromhex(request.get("body", ""))
             first = 0x19 if request.get("server") else 0x11
             self.cluster_message(device, int(request["cluster"], 16), bytes([first, 0x71, request["command"]]) + body)
+        elif action == "join":
+            if not self.permit:
+                return {"ok": False}
+            self.join(device)
         elif action == "silent":
             device.silent = request["value"]
         elif action == "refuse":

@@ -68,6 +68,9 @@ internal sealed class ZigbeeNetwork(
             case RadioPermit { Seconds: 0 }:
                 Pairing.Closed();
                 break;
+            case RadioPermit:
+                Pairing.Opened();
+                break;
             case RadioJoined joined:
                 if (Pairing.Joined(joined.Ieee) && _devices.TryGetValue(joined.Ieee, out var known))
                 {
@@ -376,10 +379,11 @@ internal sealed class ZigbeeNetwork(
 
     private void Forget(string ieee)
     {
+        var requested = _removing.ContainsKey(ieee);
         if (!_devices.TryRemove(ieee, out _)) return;
         traits.Forget(ieee);
         Complete(ieee, UnknownDevice(ieee));
-        Publisher?.Publish(Message(ieee, ZhaTelemetryKeys.Removed, _removing.ContainsKey(ieee)));
+        Publisher?.Publish(Message(ieee, ZhaTelemetryKeys.Removed, requested));
     }
 
     private void Complete(string ieee, CommandOutcome outcome)

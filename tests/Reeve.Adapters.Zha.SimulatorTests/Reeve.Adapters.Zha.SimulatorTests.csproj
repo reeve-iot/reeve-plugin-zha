@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <RadioSource>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../src/zigbee-radio/'))</RadioSource>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="AwesomeAssertions" Version="9.6.0" />
+    <PackageReference Include="Reeve.Adapters.Protocol.MockGateway" Version="$(ReeveSdkVersion)" />
+    <PackageReference Include="Reeve.Contracts" Version="$(ReeveSdkVersion)" />
+    <PackageReference Include="Reeve.PluginAuthoring.TestKit" Version="$(ReeveTestKitVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Reeve.Adapters.Zha\Reeve.Adapters.Zha.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Reeve.Plugins.Zha\Reeve.Plugins.Zha.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="AdapterAssembly" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../src/Reeve.Adapters.Zha/bin/$(Configuration)/$(TargetFramework)/Reeve.Adapters.Zha.dll'))" />
+    <AssemblyMetadata Include="PluginAssembly" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../src/Reeve.Plugins.Zha/bin/$(Configuration)/$(TargetFramework)/Reeve.Plugins.Zha.dll'))" />
+    <AssemblyMetadata Include="Radio" Value="$(RadioSource)target/release/zigbee-radio" />
+    <AssemblyMetadata Include="Simulator" Value="$(MSBuildThisFileDirectory)Simulator/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\ChangeSignal.cs" LinkBase="Shared" />
+    <Compile Include="..\Shared\GatewayFrameSignal.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <Target Name="BuildRadio" BeforeTargets="Build">
+    <Exec Command="cargo build --release --locked" WorkingDirectory="$(RadioSource)" />
+  </Target>
+
+</Project>

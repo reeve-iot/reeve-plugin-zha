@@ -10,6 +10,7 @@ internal sealed class Pairing(TimeProvider time)
     private string? _flowId;
     private ZhaPairingStatus _status = new(ZhaPairingPhases.Idle);
     private long _joinedAt;
+    private bool _open;
 
     public bool TryStart(string flowId)
     {
@@ -17,6 +18,7 @@ internal sealed class Pairing(TimeProvider time)
         {
             if (IsRunning(Current())) return false;
             _flowId = flowId;
+            _open = false;
             _status = new ZhaPairingStatus(ZhaPairingPhases.Waiting);
             return true;
         }
@@ -38,8 +40,19 @@ internal sealed class Pairing(TimeProvider time)
         }
     }
 
-    public void Closed() => MoveFrom(ZhaPairingPhases.Waiting, null,
-        new ZhaPairingStatus(ZhaPairingPhases.Failed, Message: "No device joined while the network was open."));
+    public void Opened()
+    {
+        lock (_gate) _open = true;
+    }
+
+    public void Closed()
+    {
+        lock (_gate)
+        {
+            if (!_open || _status.Phase != ZhaPairingPhases.Waiting) return;
+            _status = new ZhaPairingStatus(ZhaPairingPhases.Failed, Message: "No device joined while the network was open.");
+        }
+    }
 
     public bool Joined(string ieee)
     {
