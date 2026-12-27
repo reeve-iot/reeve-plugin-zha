@@ -23,6 +23,8 @@ struct Network {
     extended_pan_id: String,
     state: State,
     retired: Vec<String>,
+    #[serde(default)]
+    highest_frame_counter: u32,
 }
 
 pub struct Store {
@@ -54,7 +56,7 @@ impl Store {
 
     pub fn may_form(&self) -> Result<bool, Problem> {
         match &self.network {
-            None => Ok(self.known_devices == 0 && !self.directory.join(PREVIOUS).exists()),
+            None => Ok(self.known_devices == 0),
             Some(network) if network.retired.contains(&self.identity) => Err(Problem::RetiredKey),
             Some(network) if network.state == State::Forming && self.known_devices == 0 => Ok(true),
             Some(network) if network.extended_pan_id == self.identity => Ok(false),
@@ -63,11 +65,28 @@ impl Store {
     }
 
     pub fn begin(&mut self) -> Result<(), Problem> {
-        self.write(State::Forming, self.retired())
+        self.write(State::Forming, self.retired(), 0)
     }
 
     pub fn finish(&mut self) -> Result<(), Problem> {
-        self.write(State::Formed, self.retired())
+        self.write(State::Formed, self.retired(), self.highest_frame_counter())
+    }
+
+    pub fn highest_frame_counter(&self) -> u32 {
+        self.network
+            .as_ref()
+            .map_or(0, |network| network.highest_frame_counter)
+    }
+
+    pub fn is_behind(&self, frame_counter: u32) -> bool {
+        frame_counter < self.highest_frame_counter()
+    }
+
+    pub fn counted(&mut self, frame_counter: u32) -> Result<(), Problem> {
+        if frame_counter <= self.highest_frame_counter() {
+            return Ok(());
+        }
+        self.write(State::Formed, self.retired(), frame_counter)
     }
 
     pub fn check_replacement(&self) -> Result<(), Problem> {
@@ -102,7 +121,7 @@ impl Store {
             }
         }
         self.known_devices = 0;
-        self.write(State::Forming, retired)
+        self.write(State::Forming, retired, 0)
     }
 
     fn retired(&self) -> Vec<String> {
@@ -112,11 +131,17 @@ impl Store {
             .unwrap_or_default()
     }
 
-    fn write(&mut self, state: State, retired: Vec<String>) -> Result<(), Problem> {
+    fn write(
+        &mut self,
+        state: State,
+        retired: Vec<String>,
+        highest_frame_counter: u32,
+    ) -> Result<(), Problem> {
         let network = Network {
             extended_pan_id: self.identity.clone(),
             state,
             retired,
+            highest_frame_counter,
         };
         if self.network.as_ref() != Some(&network) {
             let text = serde_json::to_vec(&network)
@@ -154,9 +179,19 @@ fn check_devices(directory: &Path) -> Result<usize, Problem> {
             "{error}. Copy {PREVIOUS} over {DEVICES} to restore the list from the last start."
         ))
     })?;
-    if !known.is_empty() {
-        std::fs::copy(&devices, directory.join(PREVIOUS))
-            .map_err(|error| Problem::Storage(format!("{PREVIOUS} cannot be written: {error}")))?;
+    if !devices.exists() {
+        return if directory.join(PREVIOUS).exists() {
+            Err(Problem::Storage(format!(
+                "{DEVICES} is missing. Copy {PREVIOUS} to {DEVICES} to restore the list from the last start."
+            )))
+        } else {
+            Ok(0)
+        };
+    }
+    let copied =
+        std::fs::read(&devices).and_then(|text| write_atomic(&directory.join(PREVIOUS), &text));
+    if let Err(error) = copied {
+        tracing::warn!(%error, "{PREVIOUS} cannot be written; the older copy stays");
     }
     Ok(known.len())
 }
@@ -216,11 +251,16 @@ mod tests {
         folder.put(DEVICES, ONE_DEVICE);
         assert!(matches!(folder.open("a").may_form(), Ok(false)));
         assert!(folder.open("a").check_replacement().is_err());
-        folder.open("a").write(State::Forming, Vec::new()).unwrap();
+        folder
+            .open("a")
+            .write(State::Forming, Vec::new(), 0)
+            .unwrap();
         assert!(matches!(folder.open("a").may_form(), Ok(false)));
         std::fs::remove_file(folder.0.join(DEVICES)).unwrap();
         std::fs::remove_file(folder.0.join(NETWORK)).unwrap();
-        assert!(matches!(folder.open("a").may_form(), Ok(false)));
+        assert!(
+            matches!(Store::open(&folder.0, "a"), Err(Problem::Storage(text)) if text.contains(PREVIOUS))
+        );
     }
 
     #[test]
@@ -228,7 +268,7 @@ mod tests {
         let folder = Folder::new("damaged");
         folder.put(DEVICES, ONE_DEVICE);
         folder.open("a");
-        for damaged in ["", "{"] {
+        for damaged in ["", "{", r#"{"version":2,"devices":[]}"#] {
             folder.put(DEVICES, damaged);
             assert!(
                 matches!(Store::open(&folder.0, "a"), Err(Problem::Storage(text)) if text.contains(PREVIOUS))
@@ -238,7 +278,7 @@ mod tests {
             std::fs::read_to_string(folder.0.join(PREVIOUS)).unwrap(),
             ONE_DEVICE
         );
-        std::fs::remove_file(folder.0.join(DEVICES)).unwrap();
+        folder.put(DEVICES, ONE_DEVICE);
         for damaged in ["", "{", "{}"] {
             folder.put(NETWORK, damaged);
             assert!(matches!(
@@ -246,6 +286,25 @@ mod tests {
                 Err(Problem::Storage(_))
             ));
         }
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_written_does_not_stop_the_network() {
+        let folder = Folder::new("full");
+        folder.put(DEVICES, ONE_DEVICE);
+        std::fs::create_dir_all(folder.0.join(PREVIOUS)).unwrap();
+        assert_eq!(folder.open("a").known_devices(), 1);
+    }
+
+    #[test]
+    fn the_highest_frame_counter_is_kept_and_begins_again_with_a_new_network() {
+        let folder = Folder::new("counter");
+        let mut store = folder.open("a");
+        store.counted(500).unwrap();
+        store.counted(400).unwrap();
+        assert_eq!(folder.open("a").highest_frame_counter(), 500);
+        folder.open("b").replace().unwrap();
+        assert_eq!(folder.open("b").highest_frame_counter(), 0);
     }
 
     #[test]

@@ -144,6 +144,11 @@ internal sealed class RadioLink(
                             started.Channel, started.Kind, started.Firmware, started.Formed);
                         SetStatus(new RadioStatus(true, null), statusChanged);
                     }
+                    if (message is RadioNotice notice)
+                    {
+                        SetStatus(new RadioStatus(true, notice.Message, notice.Code), statusChanged);
+                        continue;
+                    }
                     received(message);
                     if (message is RadioStarted) newNetwork?.TrySetResult(null);
                 }

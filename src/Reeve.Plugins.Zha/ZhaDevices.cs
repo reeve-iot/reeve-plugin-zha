@@ -38,6 +38,18 @@ internal static class ZhaDevices
 
     public static bool IsColorTemperatureLight(ZhaDevice device, int endpoint) => IsKnownAs(ColorTemperatureLights, device, endpoint);
 
+    public static IReadOnlyList<(int? Endpoint, ZhaDevice Device)> PartsOf(ZhaDevice device)
+    {
+        if (TuyaReadings.ModelOf(device) is not null) return [(null, device)];
+        var covers = ApplicationEndpoints(device).Where(endpoint => endpoint.Inputs.Contains(ZhaClusters.WindowCovering)).ToList();
+        var repeated = (covers.Count > 0 ? covers : ApplicationEndpoints(device).Where(IsLight)).Skip(1).ToList();
+        return
+        [
+            (null, device with { Endpoints = [.. device.Endpoints.Except(repeated)] }),
+            .. repeated.Select(endpoint => ((int?)endpoint.Id, device with { Endpoints = [endpoint] })),
+        ];
+    }
+
     public static IEnumerable<ZhaEndpoint> RemoteEndpoints(ZhaDevice device) =>
         ApplicationEndpoints(device).Where(endpoint => RemoteClusters.Any(endpoint.Outputs.Contains));
 

@@ -54,6 +54,7 @@ else
     awk 'function flush() {
              if (p != "") {
                  if (o == "") o = p
+                 if (o == "gcc") l = "GPL-3.0-or-later WITH GCC-exception-3.1"
                  print p "\t" v "\t" o "\t" v "\t" l
              }
              p = ""; v = ""; o = ""; l = ""

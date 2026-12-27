@@ -7,9 +7,28 @@ SYS, AF, ZDO, UTIL, APP = 0x01, 0x04, 0x05, 0x07, 0x0F
 COORDINATOR_IEEE = 0x00124B0011223344
 
 
+SECURITY_MATERIAL = "0107000000"
+
+
 class ZStackCoordinator(Network):
+    product = 1
+
+    def count(self):
+        item = self.extended.get(SECURITY_MATERIAL, bytes(12))
+        counter = int.from_bytes(item[:4], "little") + 1
+        self.extended[SECURITY_MATERIAL] = u32(counter) + item[4:]
+        return counter
+
+    def rewind(self):
+        self.extended[SECURITY_MATERIAL] = u32(0) + self.extended[SECURITY_MATERIAL][4:]
+
+    def admits(self, device):
+        return not self.codes_only or device.ieee in self.codes
+
     def load(self, memory):
         self.buffer = b""
+        self.codes_only = False
+        self.codes = set()
         self.nv = {int(key): bytes.fromhex(value) for key, value in memory.get("nv", {}).items()}
         self.extended = {key: bytes.fromhex(value) for key, value in memory.get("extended", {}).items()}
 
@@ -38,7 +57,7 @@ class ZStackCoordinator(Network):
         check = 0
         for byte in body:
             check ^= byte
-        if self.write:
+        if self.write and not self.muted:
             self.write(b"\xfe" + body + bytes([check]))
 
     def reply(self, subsystem, command, data=b"\x00"):
@@ -88,7 +107,7 @@ class ZStackCoordinator(Network):
         if command == 0x01:
             self.reply(SYS, command, u16(0x0779))
         elif command == 0x02:
-            self.reply(SYS, command, bytes([2, 1, 2, 7, 1]) + u32(20230507))
+            self.reply(SYS, command, bytes([2, self.product, 2, 7, 1]) + u32(20230507))
         elif command == 0x07:
             item = struct.unpack_from("<H", data)[0]
             existed = item in self.nv
@@ -138,10 +157,16 @@ class ZStackCoordinator(Network):
 
     def commission(self, command, data):
         self.reply(APP, command)
+        if command == 0x04:
+            self.codes.add(int.from_bytes(data[1:9], "little"))
+        elif command == 0x06:
+            self.codes_only = bool(data[0])
         if command == 0x05 and data[0] & 0x04:
             extended = self.nv.get(0x002D, u64(1))
+            if self.occupied:
+                self.nv[0x0083] = u16(int.from_bytes(self.nv[0x0083], "little") + 1)
             self.nv[0x003A] = b"\x00" + self.nv.get(0x0062, bytes(16))
-            self.extended["0107000000"] = u32(0) + extended
+            self.extended[SECURITY_MATERIAL] = u32(0) + extended
             self.persist()
             self.start()
             self.indicate(APP, 0x80, bytes([0, 0x04, 0]))
@@ -174,7 +199,7 @@ class ZStackCoordinator(Network):
         else:
             self.reply(ZDO, command)
 
-    def arrived(self, device):
+    def arrived(self, device, rejoin=False):
         self.indicate(ZDO, 0xCA, u16(device.nwk) + u64(device.ieee) + u16(0))
 
     def departed(self, device):

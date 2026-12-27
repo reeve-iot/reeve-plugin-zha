@@ -65,7 +65,7 @@ a new key in that case too.
 ## Pairing a device
 
 1. Choose **Add a Zigbee device** and how long the network stays open. If the device has an install code printed on it,
-   enter the code and the IEEE address next to it.
+   enter the code and the IEEE address next to it; then only that device may join.
 2. Put the device into pairing mode as its manual describes. Keep a battery device awake by pressing its button until
    the action ends.
 3. The device appears in Reeve when it has answered every question. The network closes as soon as the first device has
@@ -91,7 +91,8 @@ To pair a device again that Reeve knows already, reset it and use the same actio
 device is broken or gone, choose to remove it even if it does not answer. A device removed that way still holds the
 network key; if somebody could use it, start a new network with a new key.
 
-A device that leaves by itself, for example because it was reset, becomes unavailable in Reeve but is not deleted.
+A device that says it leaves, for example because it was reset, becomes unavailable in Reeve but is not deleted. If it
+reports again, it is available again.
 
 ## Availability
 
@@ -113,8 +114,9 @@ The volume `data` holds `devices.json`, the list of devices, `devices.previous.j
 | The coordinator, or its memory | The coordinator holds the network. See [a lost or replaced coordinator](#a-lost-or-replaced-coordinator). |
 | The network key | The adapter cannot open the network any more. |
 
-If `devices.json` or `network.json` cannot be read, the adapter refuses to start and says so, instead of forgetting every
-device. Copy `devices.previous.json` over `devices.json`, or restore the volume from a copy.
+If `devices.json` is damaged or missing, or `network.json` cannot be read, the adapter refuses to start and says so,
+instead of forgetting every device. To repair the list, copy `devices.previous.json` to `devices.json` in the volume. For
+`network.json`, restore the volume from a copy.
 
 ## Problems
 
@@ -124,6 +126,8 @@ device. Copy `devices.previous.json` over `devices.json`, or restore the volume 
 | `The coordinator's firmware is not supported` | The message names the firmware found and the supported ones. Update the coordinator or use another one. |
 | `The coordinator already runs another Zigbee network` | See [the network key](#the-network-key). |
 | `The coordinator reports no network` | See [a lost or replaced coordinator](#a-lost-or-replaced-coordinator). |
+| `The adapter's stored data cannot be used` | The message names the file. See [data and backup](#data-and-backup). |
+| `The coordinator's frame counter is lower than before` | An old backup was restored to the coordinator. Devices ignore it until the counter has passed its former value. If they do not come back, [start a new network](#a-lost-or-replaced-coordinator). |
 | `The network key is not the one of the network` | Enter the former key, or start a new network as described there. |
 | `Neither a serial port nor a network address`, `Both a serial port and a network address` | Fill in exactly one of them. |
 | `The coordinator at … cannot be reached` | The path or address is wrong, or the coordinator has no power. |

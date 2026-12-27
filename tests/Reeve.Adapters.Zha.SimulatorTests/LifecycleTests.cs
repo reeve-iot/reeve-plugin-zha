@@ -126,8 +126,64 @@ public sealed class SilentDeviceTests : OwnSimulation
         Simulation.SubmitAsync("remove-device", "removal", "remove-choose", new() { ["Device"] = ieee, ["Force"] = force });
 }
 
+public sealed class ReplyTests : OwnSimulation
+{
+    [Fact]
+    public async Task A_report_with_the_number_of_the_command_is_not_its_answer()
+    {
+        await Simulation.Coordinator.CollideAsync(Devices.Plug, true);
+        await Simulation.Coordinator.CollideAsync(Devices.Lock, true);
+        await SwitchPlugAsync(true);
+        await Simulation.Coordinator.RefuseAsync(Devices.Plug, 0x01);
+        await Simulation.Coordinator.RefuseAsync(Devices.Lock, 0x01);
+
+        await FluentActions.Awaiting(() => SwitchPlugAsync(false)).Should().ThrowAsync<InvalidOperationException>().WithMessage("*refused*");
+        await FluentActions.Awaiting(() => Simulation.CommandAsync(Devices.Lock, DeviceType.Lock, DeviceCommandValue.Enum("lock.lockState", LockStateTokens.Unlocked)))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*refused*");
+    }
+
+    [Fact]
+    public async Task A_setpoint_the_thermostat_refuses_is_not_done()
+    {
+        await Simulation.Coordinator.RefuseAsync(Devices.Thermostat, 0x87);
+
+        await FluentActions.Awaiting(() => Simulation.CommandAsync(Devices.Thermostat, DeviceType.Climate, DeviceCommandValue.Number("climate.targetTemperature", 20)))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*refused*");
+    }
+
+    [Fact]
+    public async Task A_device_that_leaves_is_offline_and_comes_back_when_it_reports()
+    {
+        await Simulation.Coordinator.LeaveAsync(Devices.Climate);
+        await Simulation.AvailabilityAsync(Devices.Climate, online: false);
+
+        await Simulation.Coordinator.SetAsync(Devices.Climate, 0x0402, 0x0000, 1900);
+
+        await Simulation.AvailabilityAsync(Devices.Climate, online: true);
+        await Simulation.StateAsync<SensorDevice>(Devices.Climate, sensor => sensor.Temperature == 19);
+    }
+
+    [Fact]
+    public async Task A_device_is_reached_at_its_new_address_after_it_came_back()
+    {
+        await Simulation.Coordinator.RejoinAsync(Devices.Plug);
+
+        await SwitchPlugAsync(true);
+
+        await Simulation.StateAsync<OutletDevice>(Devices.Plug, plug => plug.Channels.Single().IsOn);
+    }
+}
+
 public sealed class CoordinatorTests : OwnSimulation
 {
+    [Fact]
+    public async Task A_coordinator_that_falls_silent_is_noticed_without_a_command()
+    {
+        await Simulation.Coordinator.MuteAsync();
+
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "stopped answering");
+    }
+
     [Fact]
     public async Task An_unplugged_coordinator_takes_every_device_offline_and_is_named_as_the_cause()
     {
@@ -200,6 +256,7 @@ public sealed class NetworkIdentityTests : OwnSimulation
     public async Task A_coordinator_that_lost_its_network_gets_a_new_one_only_when_the_operator_confirms()
     {
         await Simulation.Coordinator.EraseAsync();
+        await Simulation.Coordinator.OccupyItsPanIdAsync();
         var changes = await Simulation.Coordinator.ChangesAsync();
         await Simulation.RestartAdapterAsync();
         await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "11 known devices");
@@ -218,6 +275,31 @@ public sealed class NetworkIdentityTests : OwnSimulation
         await Simulation.DiscoveredAsync<DiscoveredOutletDevice>(Devices.Plug);
         await RestartAsync();
         await SwitchPlugAsync(true);
+    }
+
+    [Fact]
+    public async Task A_frame_counter_that_fell_back_is_named()
+    {
+        await SwitchPlugAsync(true);
+        await Simulation.RestartAdapterAsync();
+        await Simulation.NetworkUpAsync();
+        await Simulation.Coordinator.RewindItsFrameCounterAsync();
+        await Simulation.RestartAdapterAsync();
+
+        await Simulation.HealthAsync(PluginHealthStatus.Degraded, "frame counter");
+        await FluentActions.Awaiting(() => SwitchPlugAsync(true)).Should().ThrowAsync<TimeoutException>("a device drops frames it takes for old ones");
+    }
+
+    [Theory]
+    [InlineData("z-stack-3.0", "Z-Stack 3.0.x")]
+    [InlineData("ember-6", "EmberZNet 6.10")]
+    [InlineData("ember-9", "EmberZNet 9.0")]
+    public async Task A_coordinator_with_other_firmware_is_refused_by_name(string kind, string named)
+    {
+        await Simulation.UseCoordinatorAsync(kind);
+
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, named);
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(0);
     }
 
     [Fact]
@@ -286,6 +368,31 @@ public sealed class PairingTests : OwnSimulation
         result.Should().BeOfType<ConfigFlowResult.Finish>().Which.FinalConfig["Ieee"].Should().Be(Devices.Latecomer);
         await Simulation.StateAsync<LightDevice>(Devices.Latecomer, light => light.IsOn);
         (await Simulation.Coordinator.IsOpenAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_known_device_that_only_changes_its_parent_does_not_end_a_pairing()
+    {
+        var result = await Simulation.PairAsync("later", async () =>
+        {
+            await Simulation.Coordinator.RejoinAsync(Devices.Plug);
+            await Simulation.Coordinator.AskAsync(new { action = "join", ieee = Devices.Latecomer });
+        });
+
+        result.Should().BeOfType<ConfigFlowResult.Finish>().Which.FinalConfig["Ieee"].Should().Be(Devices.Latecomer);
+    }
+
+    [Fact]
+    public async Task With_an_install_code_only_its_device_may_join()
+    {
+        Dictionary<string, object?> answers = new() { ["Seconds"] = "60", ["InstallCode"] = "83FED3407A939723A5C639B26916D505C3B5", ["Ieee"] = Devices.Latecomer };
+        (await Simulation.SubmitAsync("pair-device", "code", "pair-start", answers)).Should().BeOfType<ConfigFlowResult.NextStep>();
+        await Simulation.Coordinator.LeaveAsync(Devices.Blind);
+
+        (await Simulation.Coordinator.JoinAsync(Devices.Blind)).Should().BeFalse();
+        (await Simulation.Coordinator.JoinAsync(Devices.Latecomer)).Should().BeTrue();
+
+        await Simulation.StateAsync<LightDevice>(Devices.Latecomer, light => light.IsOn);
     }
 
     [Fact]

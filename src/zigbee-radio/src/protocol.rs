@@ -6,6 +6,7 @@ use zigbee_host::Device;
 #[derive(Debug, Deserialize)]
 pub struct Request {
     pub id: u64,
+    pub within: Option<f64>,
     #[serde(flatten)]
     pub operation: Operation,
 }
@@ -15,11 +16,8 @@ pub struct Request {
 pub enum Operation {
     Permit {
         seconds: u8,
-    },
-    #[serde(rename_all = "camelCase")]
-    InstallCode {
-        ieee: String,
-        code: String,
+        ieee: Option<String>,
+        code: Option<String>,
     },
     Command {
         ieee: String,
@@ -70,6 +68,7 @@ pub enum Event {
         firmware: String,
         channel: u8,
         formed: bool,
+        devices: usize,
     },
     Failed {
         message: String,
@@ -81,8 +80,16 @@ pub enum Event {
     },
     Joined {
         ieee: String,
+        rejoin: Option<bool>,
+    },
+    Notice {
+        code: Option<&'static str>,
+        message: Option<&'static str>,
     },
     Left {
+        ieee: String,
+    },
+    Removed {
         ieee: String,
     },
     InterviewFailed {

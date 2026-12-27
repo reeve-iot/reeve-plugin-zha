@@ -35,6 +35,7 @@ internal sealed class AdapterProcess : IAsyncDisposable
             [SimulatedCoordinator.IsInTheNetwork ? "Zha__NetworkAddress" : "Zha__SerialPort"] = port,
             [NetworkKeyVariable] = networkKey,
             ["Zha__TimeZone"] = "Asia/Tokyo",
+            ["ZIGBEE_WATCH_SECONDS"] = "5",
         };
 
         if (Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } image)

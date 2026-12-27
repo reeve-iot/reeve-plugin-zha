@@ -68,6 +68,8 @@ public static class ZhaTelemetryKeys
     public const string CoordinatorError = "coordinatorError";
 
     public const string CoordinatorProblem = "coordinatorProblem";
+
+    public const string KnownDevices = "knownDevices";
 }
 
 public static class ZhaMetadataKeys
@@ -127,6 +129,8 @@ public static class ZhaCoordinatorProblems
     public const string NetworkKey = "network_key";
 
     public const string ForeignNetwork = "foreign_network";
+
+    public const string FrameCounter = "frame_counter";
 }
 
 public static class ZhaPairingPhases

@@ -161,7 +161,7 @@ class EmberCoordinator(Network):
         self.version = version
         self.release = release
         self.link = SerialLink(self.receive, self.restart)
-        self.link.write = lambda data: self.write and self.write(data)
+        self.link.write = lambda data: self.write and not self.muted and self.write(data)
         self.commands = {
             0x0002: self.add_endpoint, 0x0010: self.set_concentrator, 0x0015: self.set_manufacturer_code,
             0x0017: self.network_init, 0x0018: self.network_state, 0x001E: self.form_network,
@@ -179,12 +179,21 @@ class EmberCoordinator(Network):
     def load(self, memory):
         self.parameters = bytes.fromhex(memory.get("parameters", ""))
         self.key = bytes.fromhex(memory.get("key", ""))
+        self.counter = memory.get("counter", 0)
 
     def save(self):
-        return {"parameters": self.parameters.hex(), "key": self.key.hex()}
+        return {"parameters": self.parameters.hex(), "key": self.key.hex(), "counter": self.counter}
 
     def erase(self):
         self.parameters = self.key = b""
+        self.counter = 0
+
+    def count(self):
+        self.counter += 1
+        return self.counter
+
+    def rewind(self):
+        self.counter = 0
 
     def move(self):
         self.parameters = self.parameters[:8] + bytes(byte ^ 0x5A for byte in self.parameters[8:10]) + self.parameters[10:]
@@ -316,8 +325,8 @@ class EmberCoordinator(Network):
         known = self.transient.get(ANY_DEVICE) == WELL_KNOWN_KEY and not policy & INSTALL_CODE_ONLY
         return bool(policy & ALLOW_JOINS) and (own or known)
 
-    def arrived(self, device):
-        self.callback(0x0024, u16(device.nwk) + u64(device.ieee) + b"\x01\x00" + u16(0))
+    def arrived(self, device, rejoin=False):
+        self.callback(0x0024, u16(device.nwk) + u64(device.ieee) + (b"\x00\x03" if rejoin else b"\x01\x00") + u16(0))
 
     def departed(self, device):
         self.callback(0x0024, u16(device.nwk) + u64(device.ieee) + b"\x02\x03" + u16(0))
@@ -437,11 +446,11 @@ class EmberCoordinator(Network):
 
     def export_key(self, reader):
         context = reader.take(18)
-        status, key = (OK, self.key) if context[0] == 1 and self.key else (NOT_FOUND, bytes(16))
+        status, key = (OK, {1: self.key, 2: bytes(16)}[context[0]]) if context[0] in (1, 2) and self.key else (NOT_FOUND, bytes(16))
         return key + u32(status) if self.version < FIRST_SL_STATUS_VERSION else u32(status) + key + context
 
     def get_key_info(self, reader):
-        return u32(OK) + bytes([bool(self.key), 0, 0, 0]) + u32(4096)
+        return u32(OK) + bytes([bool(self.key), 0, 0, 0]) + u32(self.counter)
 
     def set_power(self, reader):
         reader.take(1)

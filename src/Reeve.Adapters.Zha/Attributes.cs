@@ -21,7 +21,7 @@ internal static class Attributes
         [ZhaClusters.DoorLock] = [0x0000],
         [ZhaClusters.WindowCovering] = [0x0008, 0x0009],
         [ZhaClusters.Thermostat] = [0x0000, 0x0011, 0x0012, 0x001C, 0x0029],
-        [ZhaClusters.Color] = [0x0003, 0x0004, 0x0007, 0x0008],
+        [ZhaClusters.Color] = [0x0000, 0x0001, 0x0003, 0x0004, 0x0007, 0x0008],
         [ZhaClusters.Illuminance] = [0x0000],
         [ZhaClusters.Temperature] = [0x0000],
         [ZhaClusters.Pressure] = [0x0000],

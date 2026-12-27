@@ -79,6 +79,15 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
         _adapter = AdapterProcess.Start(Coordinator.Port, Host.GatewayUrl, _workload, networkKey, _changed.Raise);
     }
 
+    public async Task UseCoordinatorAsync(string kind)
+    {
+        await _adapter!.DisposeAsync();
+        _adapter = null;
+        await Coordinator.DisposeAsync();
+        Coordinator = await SimulatedCoordinator.StartAsync(CancellationToken.None, kind);
+        await StartAdapterAsync(NetworkKey);
+    }
+
     public Task RestartAdapterAsync() => _adapter!.RestartAsync();
 
     public IInstanceActionFlow Flow(string actionId) =>

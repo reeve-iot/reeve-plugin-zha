@@ -4,6 +4,7 @@ mod guard;
 mod network;
 mod problem;
 mod protocol;
+mod requests;
 mod store;
 mod support;
 mod values;
@@ -12,6 +13,7 @@ mod watch;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -24,18 +26,30 @@ use zigbee_host::{
 };
 use zigbee_primitives::Ieee;
 use zigbee_zcl::defs::FieldKind;
-use zigbee_zcl::foundation::ReportingConfig;
+use zigbee_zcl::foundation::{id, Global, ReportingConfig};
 use zigbee_zcl::{cluster_id, DataType, Direction, FrameType, Value};
 
 use coordinator::Coordinator;
 use guard::Guarded;
 use problem::Problem;
 use protocol::{Description, Event, Failure, Operation, Request};
+use requests::{Answer, Requests, Target};
 use store::Store;
 
 const BAUD: u32 = 115_200;
 const NEW_NETWORK: &str = "new-network";
 const OPEN_ATTEMPTS: u32 = 20;
+const READ_ATTEMPTS: u32 = 3;
+const LONGEST_REQUEST: Duration = Duration::from_secs(90);
+const COUNTER_INTERVAL: Duration = Duration::from_secs(3600);
+const NO_NOTICE: Event = Event::Notice {
+    code: None,
+    message: None,
+};
+const FRAME_COUNTER_BEHIND: Event = Event::Notice {
+    code: Some("frame_counter"),
+    message: Some("The coordinator's frame counter is lower than before, as after an old backup was restored to it. Devices ignore the coordinator until the counter has passed its former value. If they do not come back, start a new Zigbee network with a new network key."),
+};
 const OPEN_PAUSE: Duration = Duration::from_millis(100);
 const REMOTE_CLUSTERS: [u16; 3] = [
     cluster_id::ON_OFF,
@@ -105,7 +119,7 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
         store.check_replacement()?;
         kind = detect(path).await?;
         match start(path, kind, &settings, &store, false).await {
-            Ok((host, _)) => stop(&host).await,
+            Ok((host, _, _)) => stop(&host).await,
             Err(Problem::NetworkLost { .. }) => {}
             Err(problem) => return Err(problem),
         }
@@ -119,11 +133,13 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
         }
     }
 
-    let (host, received) = start(path, kind, &settings, &store, may_form).await?;
-    let result = match store.finish() {
-        Ok(()) => serve(&host, received, events).await.map_err(Problem::from),
-        Err(problem) => Err(problem),
-    };
+    let (host, received, left) = start(path, kind, &settings, &store, may_form).await?;
+    if let Err(error) = store.finish() {
+        tracing::error!(%error, "recording that the network was formed");
+    }
+    let result = serve(&host, received, left, &mut store, events)
+        .await
+        .map_err(Problem::from);
     stop(&host).await;
     result
 }
@@ -134,7 +150,11 @@ async fn stop(host: &Host<Coordinator>) {
     }
 }
 
-type Running = (Host<Coordinator>, UnboundedReceiver<HostEvent>);
+type Running = (
+    Host<Coordinator>,
+    UnboundedReceiver<HostEvent>,
+    UnboundedReceiver<Ieee>,
+);
 
 async fn start(
     path: &str,
@@ -150,7 +170,12 @@ async fn start(
         let io = open(path).await?;
         let (io, stopped) = Guarded::new(io, kind, may_form);
         let (adapter, adapter_events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
-        let (coordinator, found) = Coordinator::new(adapter);
+        if let AnyAdapter::Znp(z_stack) = &adapter {
+            let version = z_stack.version();
+            support::check_z_stack(version.product, &version.firmware())?;
+        }
+        let (adapter_events, left) = coordinator::without_departures(adapter_events);
+        let (coordinator, observed) = Coordinator::new(adapter);
         let config = HostConfig {
             store_path: Some(store.devices()),
             ..HostConfig::default()
@@ -160,7 +185,7 @@ async fn start(
             replace_other: false,
         };
         let error = match Host::start(coordinator, adapter_events, mode, config).await {
-            Ok(running) => return Ok(running),
+            Ok((host, received)) => return Ok((host, received, left)),
             Err(error) => error,
         };
         if stopped.load(Ordering::SeqCst) {
@@ -168,7 +193,11 @@ async fn start(
                 known_devices: store.known_devices(),
             });
         }
-        let found = found.lock().ok().and_then(|mut found| found.take());
+        let found = observed
+            .other_network
+            .lock()
+            .ok()
+            .and_then(|mut network| network.take());
         match (error, found) {
             (HostError::NetworkMismatch { found: described }, Some(network)) => {
                 if network.extended_pan_id != settings.extended_pan_id {
@@ -219,11 +248,18 @@ fn describe(error: HostError) -> String {
 async fn serve(
     host: &Host<Coordinator>,
     mut received: UnboundedReceiver<HostEvent>,
+    mut left: UnboundedReceiver<Ieee>,
+    store: &mut Store,
     events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
+    let asked = Arc::<Requests>::default();
     let mut requests = BufReader::new(tokio::io::stdin()).lines();
+    let mut count = tokio::time::interval(COUNTER_INTERVAL);
+    let mut behind = false;
     let mut vendor_frame = false;
-    let silence = watch::until_silent(|| async { host.adapter().network_info().await.map(|_| ()) });
+    let silence = watch::until_silent(watch::interval(), || async {
+        host.adapter().network_info().await.map(|_| ())
+    });
     tokio::pin!(silence);
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     loop {
@@ -231,6 +267,7 @@ async fn serve(
             event = received.recv() => match event {
                 Some(HostEvent::AdapterFailed { reason }) => return Err(format!("The coordinator stopped answering: {reason}.")),
                 Some(HostEvent::Frame { ieee, link, frame }) => {
+                    asked.receive(ieee, &link, &frame);
                     vendor_frame = is_vendor_specific(&frame);
                     if frames::FORWARDED.contains(&link.cluster) {
                         if let Some((command, payload)) = frames::cluster_command(&frame) {
@@ -249,8 +286,23 @@ async fn serve(
                 None => return Err("The coordinator connection ended.".into()),
             },
             line = requests.next_line() => match line {
-                Ok(Some(line)) => accept(host, &line, events),
+                Ok(Some(line)) => accept(host, &asked, &line, events),
                 _ => return Ok(()),
+            },
+            Some(ieee) = left.recv() => {
+                let _ = events.send(Event::Left { ieee: ieee.to_string() });
+            }
+            _ = count.tick() => {
+                if let Some(counter) = host.adapter().frame_counter().await {
+                    let lags = store.is_behind(counter);
+                    if lags != behind {
+                        behind = lags;
+                        let _ = events.send(if lags { FRAME_COUNTER_BEHIND } else { NO_NOTICE });
+                    }
+                    if let Err(error) = store.counted(counter) {
+                        tracing::warn!(%error, "recording the frame counter");
+                    }
+                }
             },
             reason = &mut silence => return Err(format!("The coordinator stopped answering: {reason}.")),
             _ = terminate.recv() => return Ok(()),
@@ -272,18 +324,20 @@ fn forward(host: &Host<Coordinator>, event: HostEvent, events: &UnboundedSender<
             network,
             adapter,
         } => {
+            let known: Vec<Device> = host
+                .devices()
+                .into_iter()
+                .filter(|device| device.interview.is_done())
+                .collect();
             send(Event::Started {
                 coordinator: network.ieee.to_string(),
                 kind: adapter.kind.into(),
                 firmware: adapter.firmware,
                 channel: network.channel,
                 formed: outcome == StartOutcome::Formed,
+                devices: known.len(),
             });
-            for device in host
-                .devices()
-                .iter()
-                .filter(|device| device.interview.is_done())
-            {
+            for device in &known {
                 send(Event::Device {
                     device: device.into(),
                     interviewed: false,
@@ -291,17 +345,24 @@ fn forward(host: &Host<Coordinator>, event: HostEvent, events: &UnboundedSender<
             }
         }
         HostEvent::PermitJoin { seconds, .. } => send(Event::Permit { seconds }),
-        HostEvent::DeviceJoined { ieee, .. } => send(Event::Joined {
-            ieee: ieee.to_string(),
-        }),
+        HostEvent::DeviceJoined { ieee, rejoin, .. } => {
+            send(Event::Joined {
+                ieee: ieee.to_string(),
+                rejoin: host.adapter().tells_rejoins().then_some(rejoin),
+            });
+            let host = host.clone();
+            tokio::spawn(async move {
+                if let Err(error) = host.flush().await {
+                    tracing::error!(%error, "writing the device list");
+                }
+            });
+        }
         HostEvent::DeviceAnnounced { ieee, .. } => send(Event::Seen {
             ieee: ieee.to_string(),
         }),
-        HostEvent::DeviceLeft { ieee } | HostEvent::DeviceRemoved { ieee, .. } => {
-            send(Event::Left {
-                ieee: ieee.to_string(),
-            })
-        }
+        HostEvent::DeviceRemoved { ieee, .. } => send(Event::Removed {
+            ieee: ieee.to_string(),
+        }),
         HostEvent::InterviewFailed { ieee, error, .. } => send(Event::InterviewFailed {
             ieee: ieee.to_string(),
             message: error,
@@ -423,7 +484,12 @@ async fn report_to_host(
         .map(|_| ())
 }
 
-fn accept(host: &Host<Coordinator>, line: &str, events: &UnboundedSender<Event>) {
+fn accept(
+    host: &Host<Coordinator>,
+    requests: &Arc<Requests>,
+    line: &str,
+    events: &UnboundedSender<Event>,
+) {
     let request: Request = match serde_json::from_str(line) {
         Ok(request) => request,
         Err(error) => {
@@ -432,28 +498,65 @@ fn accept(host: &Host<Coordinator>, line: &str, events: &UnboundedSender<Event>)
         }
     };
     let host = host.clone();
+    let requests = requests.clone();
     let events = events.clone();
     tokio::spawn(async move {
         let id = request.id;
-        let (error, values) = match perform(&host, request.operation).await {
-            Ok(values) => (None, values),
-            Err(failure) => (Some(failure), None),
+        let within = request
+            .within
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+            .unwrap_or(LONGEST_REQUEST);
+        let performed =
+            tokio::time::timeout(within, perform(&host, &requests, request.operation)).await;
+        let (error, values) = match performed {
+            Ok(Ok(values)) => (None, values),
+            Ok(Err(failure)) => (Some(failure), None),
+            Err(_) => (
+                Some(Failure {
+                    code: "timeout",
+                    message: "the time for the command is over".into(),
+                }),
+                None,
+            ),
         };
         let _ = events.send(Event::Response { id, error, values });
     });
 }
 
+async fn permit(
+    host: &Host<Coordinator>,
+    seconds: u8,
+    code: Option<(Ieee, Vec<u8>)>,
+) -> Result<(), HostError> {
+    host.adapter().admit_only_install_codes(code.is_some());
+    host.set_install_codes(code.as_slice()).await?;
+    host.permit_join(seconds, None).await
+}
+
 async fn perform(
     host: &Host<Coordinator>,
+    requests: &Requests,
     operation: Operation,
 ) -> Result<Option<Numbers>, Failure> {
     match operation {
-        Operation::Permit { seconds } => host.permit_join(seconds, None).await.map_err(failure)?,
-        Operation::InstallCode { ieee, code } => {
-            let code = install_code::parse_hex(&code).map_err(invalid)?;
-            host.add_install_code(address(&ieee)?, &code)
-                .await
-                .map_err(failure)?;
+        Operation::Permit {
+            seconds,
+            ieee,
+            code,
+        } => {
+            let code = match (ieee, code) {
+                (Some(ieee), Some(code)) => {
+                    let code = install_code::parse_hex(&code).map_err(invalid)?;
+                    Some((address(&ieee)?, code))
+                }
+                _ => None,
+            };
+            if let Err(error) = permit(host, seconds, code).await {
+                if let Err(error) = host.permit_join(0, None).await {
+                    tracing::error!(%error, "closing the network after it could not be opened");
+                }
+                return Err(failure(error));
+            }
         }
         Operation::Command {
             ieee,
@@ -461,7 +564,10 @@ async fn perform(
             cluster,
             name,
             values,
-        } => command(host, address(&ieee)?, endpoint, cluster, &name, &values).await?,
+        } => {
+            let target = target(&ieee, endpoint, cluster)?;
+            command(host, requests, target, &name, &values).await?
+        }
         Operation::Write {
             ieee,
             endpoint,
@@ -469,17 +575,8 @@ async fn perform(
             attribute,
             value,
         } => {
-            let definition = zigbee_zcl::cluster(cluster)
-                .and_then(|cluster| cluster.attribute(attribute))
-                .ok_or_else(|| invalid("unknown attribute"))?;
-            let value = values::value(definition.data_type, value).map_err(invalid)?;
-            let records = host
-                .write_attributes(address(&ieee)?, endpoint, cluster, vec![(attribute, value)])
-                .await
-                .map_err(failure)?;
-            if let Some((status, _)) = records.iter().find(|(status, _)| *status != 0) {
-                return Err(refused(definition.name, u64::from(*status)));
-            }
+            let target = target(&ieee, endpoint, cluster)?;
+            write(host, requests, target, attribute, value).await?
         }
         Operation::Read {
             ieee,
@@ -487,13 +584,8 @@ async fn perform(
             cluster,
             attributes,
         } => {
-            let records = host
-                .read_attributes(address(&ieee)?, endpoint, cluster, &attributes)
-                .await
-                .map_err(failure)?;
-            return Ok(Some(numbers(records.iter().filter_map(|record| {
-                record.value.as_ref().map(|value| (record.attribute, value))
-            }))));
+            let target = target(&ieee, endpoint, cluster)?;
+            return read(host, requests, target, &attributes).await.map(Some);
         }
         Operation::Send {
             ieee,
@@ -525,15 +617,22 @@ async fn perform(
     Ok(None)
 }
 
+fn target(ieee: &str, endpoint: u8, cluster: u16) -> Result<Target, Failure> {
+    Ok(Target {
+        ieee: address(ieee)?,
+        endpoint,
+        cluster,
+    })
+}
+
 async fn command(
     host: &Host<Coordinator>,
-    ieee: Ieee,
-    endpoint: u8,
-    cluster: u16,
+    requests: &Requests,
+    target: Target,
     name: &str,
     numbers: &[f64],
 ) -> Result<(), Failure> {
-    let definition = zigbee_zcl::cluster(cluster)
+    let definition = zigbee_zcl::cluster(target.cluster)
         .and_then(|cluster| cluster.command_by_name(Direction::ClientToServer, name))
         .ok_or_else(|| invalid("unknown command"))?;
     let fields = definition
@@ -545,24 +644,79 @@ async fn command(
             _ => Err(invalid("the command takes a field that is not a number")),
         })
         .collect::<Result<Vec<Value>, Failure>>()?;
-    let reply = host
-        .command(ieee, endpoint, cluster, name, &fields)
+    let payload = definition.encode(&fields).map_err(invalid)?;
+    let answer = requests
+        .ask(host, target, FrameType::Cluster, definition.id, payload)
         .await
         .map_err(failure)?;
-    if reply.header.frame_type != FrameType::Cluster {
-        return Ok(());
+    confirmed(name, answer)
+}
+
+async fn write(
+    host: &Host<Coordinator>,
+    requests: &Requests,
+    target: Target,
+    attribute: u16,
+    number: f64,
+) -> Result<(), Failure> {
+    let definition = zigbee_zcl::cluster(target.cluster)
+        .and_then(|cluster| cluster.attribute(attribute))
+        .ok_or_else(|| invalid("unknown attribute"))?;
+    let value = values::value(definition.data_type, number).map_err(invalid)?;
+    let payload = Global::WriteAttributes(vec![(attribute, value)]).encode();
+    let answer = requests
+        .ask(
+            host,
+            target,
+            FrameType::Global,
+            id::WRITE_ATTRIBUTES,
+            payload,
+        )
+        .await
+        .map_err(failure)?;
+    confirmed(definition.name, answer)
+}
+
+async fn read(
+    host: &Host<Coordinator>,
+    requests: &Requests,
+    target: Target,
+    attributes: &[u16],
+) -> Result<Numbers, Failure> {
+    let mut attempt = 1;
+    loop {
+        let payload = Global::ReadAttributes(attributes.to_vec()).encode();
+        let asked = requests
+            .ask(
+                host,
+                target,
+                FrameType::Global,
+                id::READ_ATTRIBUTES,
+                payload,
+            )
+            .await;
+        match asked {
+            Ok(Answer::Values(records)) => {
+                return Ok(numbers(records.iter().filter_map(|record| {
+                    record.value.as_ref().map(|value| (record.attribute, value))
+                })))
+            }
+            Ok(Answer::Status(status)) => return Err(refused("the question", status)),
+            Err(HostError::Timeout(_) | HostError::DeliveryFailed(_))
+                if attempt < READ_ATTEMPTS =>
+            {
+                attempt += 1
+            }
+            Err(error) => return Err(failure(error)),
+        }
     }
-    let answered = zigbee_zcl::cluster(cluster)
-        .and_then(|cluster| cluster.command(Direction::ServerToClient, reply.header.command))
-        .and_then(|response| response.decode(&reply.payload).ok())
-        .unwrap_or_default();
-    match answered
-        .iter()
-        .find(|(field, _)| *field == "status")
-        .and_then(|(_, value)| value.as_u64())
-    {
-        Some(status) if status != 0 => Err(refused(name, status)),
-        _ => Ok(()),
+}
+
+fn confirmed(what: &str, answer: Answer) -> Result<(), Failure> {
+    match answer {
+        Answer::Status(0) => Ok(()),
+        Answer::Status(status) => Err(refused(what, status)),
+        Answer::Values(_) => Err(invalid("the device answered another question")),
     }
 }
 
@@ -578,7 +732,7 @@ fn invalid(message: impl ToString) -> Failure {
     }
 }
 
-fn refused(what: &str, status: u64) -> Failure {
+fn refused(what: &str, status: u8) -> Failure {
     Failure {
         code: "refused",
         message: format!("the device refused {what} with status {status:#04x}"),

@@ -213,6 +213,18 @@ apk_stale_package_directory_fails() {
     ! run_apk "$root" && contains "$root/stderr" removed-package
 }
 
+apk_gcc_libraries_carry_the_terms_of_gcc() {
+    root="$(new_apk_root gcc)"
+    printf '\nP:libgcc\nV:15.2.0-r5\no:gcc\nL:GPL-2.0-or-later AND LGPL-2.1-or-later\n' >> "$root/lib/apk/db/installed"
+    echo 'gpl three' > "$root/licences/GPL-3.0-or-later.txt"
+    echo 'the exception' > "$root/licences/GCC-exception-3.1.txt"
+    run_apk "$root" || return 1
+    contains "$root/out/OS-PACKAGES.md" '| libgcc | 15.2.0-r5 | gcc | 15.2.0-r5 | GPL-3.0-or-later WITH GCC-exception-3.1 |' &&
+        contains "$root/out/OS-PACKAGES.md" 'gpl three' &&
+        contains "$root/out/OS-PACKAGES.md" 'the exception'
+}
+
+check apk_gcc_libraries_carry_the_terms_of_gcc
 check dpkg_happy_path
 check dpkg_debian_links_to_snapshot
 check dpkg_other_distribution_fails

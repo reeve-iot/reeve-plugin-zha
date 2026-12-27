@@ -13,7 +13,7 @@ public sealed class ZhaPluginFactory : IPluginFactory
 
     public string DisplayName => "Zigbee (ZHA)";
 
-    public string Description => "Pair and control Zigbee devices from Reeve with a USB Zigbee coordinator, without MQTT.";
+    public string Description => "Pair and control Zigbee devices from Reeve with a Zigbee coordinator on USB or in the network, without MQTT.";
 
     public PluginCategory Category => PluginCategory.Input;
 

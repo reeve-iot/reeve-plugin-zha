@@ -50,6 +50,7 @@ internal static class ZhaReadings
     private const int ZoneTamper = 0b0100;
     private const int ZoneBatteryLow = 0b1000;
     private const int KilowattHours = 0;
+    private const int HueCapability = 0x01;
     private const int XyCapability = 0x08;
     private const int TemperatureCapability = 0x10;
 
@@ -59,6 +60,8 @@ internal static class ZhaReadings
     public const string ColorX = "color_x";
     public const string ColorY = "color_y";
     public const string ColorMode = "color_mode";
+    public const string ColorHue = "color_hue";
+    public const string ColorSaturation = "color_saturation";
     public const string Position = "position";
     public const string Tilt = "tilt";
     public const string LockState = "lock_state";
@@ -112,6 +115,8 @@ internal static class ZhaReadings
             on => on.Value(ZhaClusters.Color, 0x0007) is > 0 and { } mireds ? UnitConverters.MiredsToKelvin(mireds) : null, HasColorTemperature),
         new(ZhaClusters.Color, ColorX, "Color x", null, ReadingUse.Primary, on => on.Value(ZhaClusters.Color, 0x0003) / 65536, HasColor),
         new(ZhaClusters.Color, ColorY, "Color y", null, ReadingUse.Primary, on => on.Value(ZhaClusters.Color, 0x0004) / 65536, HasColor),
+        new(ZhaClusters.Color, ColorHue, "Color hue", "°", ReadingUse.Primary, on => on.Value(ZhaClusters.Color, 0x0000) * 360 / 254, HasOnlyHue),
+        new(ZhaClusters.Color, ColorSaturation, "Color saturation", "%", ReadingUse.Primary, on => on.Value(ZhaClusters.Color, 0x0001) * 100 / 254, HasOnlyHue),
         new(ZhaClusters.Color, ColorMode, "Color mode", null, ReadingUse.Primary, on => on.Value(ZhaClusters.Color, 0x0008)),
         new(ZhaClusters.WindowCovering, Position, "Position", "%", ReadingUse.Primary, on => 100 - on.Value(ZhaClusters.WindowCovering, 0x0008), HasLift),
         new(ZhaClusters.WindowCovering, Tilt, "Tilt", "%", ReadingUse.Primary, on => 100 - on.Value(ZhaClusters.WindowCovering, 0x0009), HasTilt),
@@ -197,6 +202,9 @@ internal static class ZhaReadings
         on.Trait(ZhaClusters.Color, 0x400A) is > 0 and { } bits
             ? ((int)bits & XyCapability) != 0
             : ZhaDevices.IsColorLight(on.Device, on.Endpoint);
+
+    private static bool HasOnlyHue(EndpointReadings on) =>
+        on.Trait(ZhaClusters.Color, 0x400A) is > 0 and { } bits && ((int)bits & (HueCapability | XyCapability)) == HueCapability;
 
     private static bool HasColorTemperature(EndpointReadings on) =>
         on.Trait(ZhaClusters.Color, 0x400A) is > 0 and { } bits

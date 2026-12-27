@@ -27,12 +27,12 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
 
     public IReadOnlyList<string> Output => _process.Output;
 
-    public static async Task<SimulatedCoordinator> StartAsync(CancellationToken cancellationToken)
+    public static async Task<SimulatedCoordinator> StartAsync(CancellationToken cancellationToken, string? kind = null)
     {
         var storage = Directory.CreateTempSubdirectory("zigbee-coordinator-");
         var ready = new TaskCompletionSource<JsonNode>(TaskCreationOptions.RunContinuationsAsynchronously);
         var process = ChildProcess.Start("python3",
-            [Path.Combine(BuildOutput.Simulator, "coordinator.py"), Path.Combine(BuildOutput.Simulator, "network.json"), "--storage", Path.Combine(storage.FullName, "nv.json"), "--coordinator", Kind, .. IsInTheNetwork ? new[] { "--network" } : []],
+            [Path.Combine(BuildOutput.Simulator, "coordinator.py"), Path.Combine(BuildOutput.Simulator, "network.json"), "--storage", Path.Combine(storage.FullName, "nv.json"), "--coordinator", kind ?? Kind, .. IsInTheNetwork ? new[] { "--network" } : []],
             new Dictionary<string, string>(), line =>
             {
                 if (line.StartsWith('{')) ready.TrySetResult(JsonNode.Parse(line)!);
@@ -80,6 +80,20 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
     public Task DenyItsNetworkOnceAsync() => AskAsync(new { action = "deny" });
 
     public async Task<int> ChangesAsync() => (int)(await AskAsync(new { action = "state" }))["changes"]!;
+
+    public Task OccupyItsPanIdAsync() => AskAsync(new { action = "occupy" });
+
+    public Task RewindItsFrameCounterAsync() => AskAsync(new { action = "rewind" });
+
+    public Task MuteAsync() => AskAsync(new { action = "mute" });
+
+    public Task RejoinAsync(string ieee) => AskAsync(new { action = "rejoin", ieee });
+
+    public Task LeaveAsync(string ieee) => AskAsync(new { action = "leave", ieee });
+
+    public Task CollideAsync(string ieee, bool value) => AskAsync(new { action = "collide", ieee, value });
+
+    public async Task<bool> JoinAsync(string ieee) => (bool)(await AskAsync(new { action = "join", ieee }))["ok"]!;
 
     public Task DamageAsync(int frames) => AskAsync(new { action = "damage", frames });
 

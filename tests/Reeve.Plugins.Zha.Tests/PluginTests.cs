@@ -160,6 +160,50 @@ public sealed class PluginTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Every_light_of_a_module_is_a_device_of_its_own()
+    {
+        var dimmer = Device(Endpoint(1, 0x0101, [ZhaClusters.OnOff, ZhaClusters.Level]), Endpoint(2, 0x0101, [ZhaClusters.OnOff, ZhaClusters.Level]));
+        await _plugin.IngestDiscoveredDeviceAsync(Described(dimmer));
+        await _plugin.IngestDeviceStateAsync(Read(("1/0006/0000", 0), ("2/0006/0000", 1), ("2/0008/0000", 127)));
+
+        _services.DeviceEventSink.Discovered.Select(device => device.SourceId).Should().Equal(SourceId, $"{SourceId}_ep2");
+        var states = _services.DeviceEventSink.CanonicalStateChanges.ToDictionary(change => change.DeviceSourceId, change => (LightDevice)change.State);
+        states[SourceId].IsOn.Should().BeFalse();
+        states[$"{SourceId}_ep2"].Should().Match<LightDevice>(light => light.IsOn && light.Brightness == 50);
+
+        await _plugin.SendDeviceCommandAsync($"{SourceId}_ep2", new DeviceCommand(DeviceType.Light, [DeviceCommandValue.Toggle("light.isOn", false)]), CancellationToken.None);
+        JsonSerializer.Deserialize(_sender.Sent.Single().PayloadJson!, ZhaPluginJson.Default.ZhaDeviceCommand)!.Steps.Single().Endpoint.Should().Be(2);
+
+        await _plugin.IngestDeviceStateAsync(State(ZhaTelemetryKeys.Removed, true));
+        _services.DeviceEventSink.Removed.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_remote_control_publishes_its_battery()
+    {
+        await _plugin.IngestDiscoveredDeviceAsync(Described(Device(Endpoint(1, 0x0820, [ZhaClusters.Power], [ZhaClusters.OnOff]))));
+        await _plugin.IngestDeviceStateAsync(Read(("1/0001/0021", 150)));
+
+        _services.DeviceEventSink.CanonicalStateChanges.Single().State.Should().BeOfType<SceneControllerDevice>().Which.BatteryLevel.Should().Be(75);
+    }
+
+    [Fact]
+    public async Task A_device_the_adapter_no_longer_knows_is_offline()
+    {
+        await _plugin.IngestDiscoveredDeviceAsync(Described(Plug));
+        await _plugin.IngestDeviceStateAsync(State(ZhaTelemetryKeys.Reachable, true));
+        var ready = State(ZhaTelemetryKeys.CoordinatorReady, true, ZhaExternalIds.CoordinatorSuffix);
+
+        ready.Telemetry[ZhaTelemetryKeys.KnownDevices] = Ieee;
+        await _plugin.IngestDeviceStateAsync(ready);
+        _services.DeviceEventSink.AvailabilityChanges.Should().ContainSingle();
+        ready.Telemetry[ZhaTelemetryKeys.KnownDevices] = "";
+        await _plugin.IngestDeviceStateAsync(ready);
+
+        _services.DeviceEventSink.AvailabilityChanges.Last().Online.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_release_names_the_button_that_was_held()
     {
         await _plugin.IngestDiscoveredDeviceAsync(Described(Device(Endpoint(1, 0x0820, [ZhaClusters.Power], [ZhaClusters.OnOff, ZhaClusters.Level]))));

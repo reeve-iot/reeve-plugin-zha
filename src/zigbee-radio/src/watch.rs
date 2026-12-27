@@ -7,13 +7,20 @@ use tokio::time::{sleep, timeout};
 const INTERVAL: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(20);
 
-pub async fn until_silent<F, E>(mut ask: impl FnMut() -> F) -> String
+pub fn interval() -> Duration {
+    std::env::var("ZIGBEE_WATCH_SECONDS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(INTERVAL, Duration::from_secs)
+}
+
+pub async fn until_silent<F, E>(interval: Duration, mut ask: impl FnMut() -> F) -> String
 where
     F: Future<Output = Result<(), E>>,
     E: Display,
 {
     loop {
-        sleep(INTERVAL).await;
+        sleep(interval).await;
         match timeout(ANSWER, ask()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return error.to_string(),
@@ -31,7 +38,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_coordinator_that_falls_silent_is_noticed() {
         let asked = Cell::new(0);
-        let reason = until_silent(|| {
+        let reason = until_silent(INTERVAL, || {
             asked.set(asked.get() + 1);
             let answers = asked.get() < 3;
             async move {
@@ -48,7 +55,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_error_of_the_coordinator_ends_the_watch() {
-        let reason = until_silent(|| async { Err::<(), _>("link down") }).await;
+        let reason = until_silent(INTERVAL, || async { Err::<(), _>("link down") }).await;
         assert_eq!(reason, "link down");
     }
 }
