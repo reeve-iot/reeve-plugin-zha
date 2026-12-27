@@ -66,6 +66,8 @@ public static class ZhaTelemetryKeys
     public const string CoordinatorReady = "coordinatorReady";
 
     public const string CoordinatorError = "coordinatorError";
+
+    public const string CoordinatorProblem = "coordinatorProblem";
 }
 
 public static class ZhaMetadataKeys
@@ -104,6 +106,8 @@ public static class ZhaControlActions
     public const string Remove = "remove";
 
     public const string Interview = "interview";
+
+    public const string NewNetwork = "new_network";
 }
 
 public sealed record ZhaControl(
@@ -113,6 +117,17 @@ public sealed record ZhaControl(
     string? Ieee = null,
     string? InstallCode = null,
     bool? Force = null);
+
+public static class ZhaCoordinatorProblems
+{
+    public const string Storage = "storage";
+
+    public const string NetworkLost = "network_lost";
+
+    public const string NetworkKey = "network_key";
+
+    public const string ForeignNetwork = "foreign_network";
+}
 
 public static class ZhaPairingPhases
 {

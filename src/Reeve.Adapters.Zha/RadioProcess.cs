@@ -15,21 +15,21 @@ internal interface IRadioProcess : IAsyncDisposable
 
 internal interface IRadioProcessFactory
 {
-    IRadioProcess Start();
+    IRadioProcess Start(bool newNetwork);
 }
 
 internal sealed class RadioProcessFactory(ZhaAdapterOptions options, ILogger<RadioProcess> logger) : IRadioProcessFactory
 {
-    public IRadioProcess Start()
+    public IRadioProcess Start(bool newNetwork)
     {
         Directory.CreateDirectory(options.DataDirectory);
-        return new RadioProcess(BuildStartInfo(options), logger);
+        return new RadioProcess(BuildStartInfo(options, newNetwork), logger);
     }
 
-    internal static ProcessStartInfo BuildStartInfo(ZhaAdapterOptions options)
+    internal static ProcessStartInfo BuildStartInfo(ZhaAdapterOptions options, bool newNetwork = false)
     {
         var start = new ProcessStartInfo(options.RadioExecutable,
-            [options.Coordinator, options.DataDirectory, options.Channel.ToString(CultureInfo.InvariantCulture)])
+            [options.Coordinator, options.DataDirectory, options.Channel.ToString(CultureInfo.InvariantCulture), .. newNetwork ? new[] { "new-network" } : []])
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

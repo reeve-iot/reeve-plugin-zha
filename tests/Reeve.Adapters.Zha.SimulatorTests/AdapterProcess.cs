@@ -3,13 +3,16 @@ namespace Reeve.Adapters.Zha.SimulatorTests;
 internal sealed class AdapterProcess : IAsyncDisposable
 {
     private const string ImageVariable = "ZHA_ADAPTER_IMAGE";
+    private const string NetworkKeyVariable = "Zha__NetworkKey";
 
     private readonly Func<ChildProcess> _start;
     private readonly string? _container;
+    private readonly Dictionary<string, string> _environment;
     private ChildProcess _process;
 
-    private AdapterProcess(Func<ChildProcess> start, string? container, DirectoryInfo data)
+    private AdapterProcess(Func<ChildProcess> start, string? container, DirectoryInfo data, Dictionary<string, string> environment)
     {
+        _environment = environment;
         _start = start;
         _container = container;
         Data = data;
@@ -30,7 +33,7 @@ internal sealed class AdapterProcess : IAsyncDisposable
             ["REEVE_INSTANCE_ID"] = instanceId.ToString(),
             ["REEVE_SPEC_HASH"] = "sha256:simulator",
             [SimulatedCoordinator.IsInTheNetwork ? "Zha__NetworkAddress" : "Zha__SerialPort"] = port,
-            ["Zha__NetworkKey"] = networkKey,
+            [NetworkKeyVariable] = networkKey,
             ["Zha__TimeZone"] = "Asia/Tokyo",
         };
 
@@ -42,12 +45,18 @@ internal sealed class AdapterProcess : IAsyncDisposable
                 "run", "--rm", "--name", container, "--network", "host", "--volume", "/dev/pts:/dev/pts", "--volume", $"{data.FullName}:/var/lib/zha",
                 .. environment.Keys.SelectMany(name => new[] { "--env", name }), image,
             ];
-            return new AdapterProcess(() => ChildProcess.Start("docker", arguments, environment, _ => changed()), container, data);
+            return new AdapterProcess(() => ChildProcess.Start("docker", arguments, environment, _ => changed()), container, data, environment);
         }
 
         environment["Zha__RadioExecutable"] = BuildOutput.Radio;
         environment["Zha__DataDirectory"] = data.FullName;
-        return new AdapterProcess(() => ChildProcess.Start("dotnet", [BuildOutput.AdapterAssembly], environment, _ => changed()), null, data);
+        return new AdapterProcess(() => ChildProcess.Start("dotnet", [BuildOutput.AdapterAssembly], environment, _ => changed()), null, data, environment);
+    }
+
+    public Task RestartAsync(string networkKey)
+    {
+        _environment[NetworkKeyVariable] = networkKey;
+        return RestartAsync();
     }
 
     public async Task RestartAsync()

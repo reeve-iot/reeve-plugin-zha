@@ -8,6 +8,7 @@ using Reeve.Contracts.Devices.Canonical;
 using Reeve.PluginAbstractions;
 using Reeve.PluginAbstractions.Actions;
 using Reeve.PluginAbstractions.Diagnostics;
+using Reeve.PluginAbstractions.Repairs;
 
 namespace Reeve.Plugins.Zha;
 
@@ -18,6 +19,8 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     internal static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan InterviewTimeout = TimeSpan.FromSeconds(150);
+    internal static readonly TimeSpan NewNetworkTimeout = TimeSpan.FromSeconds(150);
+    internal const string CoordinatorIssue = "zha.coordinator";
 
     private readonly string _prefix;
     private readonly IPluginHostServices _host;
@@ -48,7 +51,7 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     public bool SupportsRedescribe => true;
 
-    public IReadOnlyCollection<IInstanceActionFlow> InstanceActionFlows => [new PairDeviceFlow(this), new RemoveDeviceFlow(this)];
+    public IReadOnlyCollection<IInstanceActionFlow> InstanceActionFlows => [new PairDeviceFlow(this), new RemoveDeviceFlow(this), new NewNetworkFlow(this)];
 
     internal IReadOnlyList<(string Ieee, string Name)> KnownDevices =>
         [.. _devices.Values.Select(tracked => (tracked.Profile.Device.Ieee, tracked.Profile.Description.FriendlyName)).OrderBy(device => device.FriendlyName, StringComparer.CurrentCulture)];
@@ -139,7 +142,7 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
         ArgumentNullException.ThrowIfNull(message);
         if (ReadFlag(message, ZhaTelemetryKeys.CoordinatorReady) is { } ready)
         {
-            return ReportCoordinatorAsync(new CoordinatorReport(ready, ReadText(message, ZhaTelemetryKeys.CoordinatorError)), cancellationToken);
+            return ReportCoordinatorAsync(new CoordinatorReport(ready, ReadText(message, ZhaTelemetryKeys.CoordinatorError), ReadText(message, ZhaTelemetryKeys.CoordinatorProblem)), cancellationToken);
         }
 
         var sourceId = SourceIdOf(message.ExternalId);
@@ -189,6 +192,7 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
     {
         _coordinator = report;
         _session = WorkloadSessionOwnership.Local;
+        await ReportIssueAsync(report, cancellationToken);
         if (report.Ready) return;
         foreach (var (sourceId, tracked) in _devices)
         {
@@ -196,6 +200,18 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
             await _host.DeviceEvents.DeviceAvailabilityChangedAsync(sourceId, false, cancellationToken);
         }
     }
+
+    private Task ReportIssueAsync(CoordinatorReport report, CancellationToken cancellationToken) => report.Problem is { } problem
+        ? _host.IssueRegistry.RaiseIssueAsync(CoordinatorIssue, IssueSeverity.Error, report.Error ?? "The Zigbee coordinator is not available.", FixHint(problem), null, null, cancellationToken)
+        : report.Ready ? _host.IssueRegistry.ClearIssueAsync(CoordinatorIssue, cancellationToken) : Task.CompletedTask;
+
+    private static string FixHint(string problem) => problem switch
+    {
+        ZhaCoordinatorProblems.NetworkLost => "Connect the former coordinator, or enter a new network key and run the action \"Start a new Zigbee network\".",
+        ZhaCoordinatorProblems.NetworkKey => "Enter the former network key in the parameters of the Zigbee adapter. For a new network, enter a new one and run the action \"Start a new Zigbee network\".",
+        ZhaCoordinatorProblems.ForeignNetwork => "Enter the key of the network the coordinator runs, or connect another coordinator.",
+        _ => "Restore the volume of the Zigbee adapter from a copy.",
+    };
 
     private Tracked Track(ZhaDevice device)
     {
@@ -269,7 +285,7 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     internal sealed record AdapterReply(bool Success, string? ErrorCode, string Message, string? PayloadJson);
 
-    private sealed record CoordinatorReport(bool Ready, string? Error);
+    private sealed record CoordinatorReport(bool Ready, string? Error, string? Problem);
 
     private sealed class Tracked(ZhaDeviceProfile profile)
     {

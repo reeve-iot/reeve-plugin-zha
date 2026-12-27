@@ -146,6 +146,20 @@ public sealed class PluginTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_lost_network_is_an_issue_until_the_coordinator_is_ready_again()
+    {
+        var lost = State(ZhaTelemetryKeys.CoordinatorReady, false, ZhaExternalIds.CoordinatorSuffix);
+        lost.Telemetry[ZhaTelemetryKeys.CoordinatorError] = "It reports no network.";
+        lost.Telemetry[ZhaTelemetryKeys.CoordinatorProblem] = ZhaCoordinatorProblems.NetworkLost;
+
+        await _plugin.IngestDeviceStateAsync(lost);
+        _services.InMemoryIssueRegistry.OpenIssues.Values.Should().ContainSingle().Which.FixHint.Should().Contain("Start a new Zigbee network");
+
+        await _plugin.IngestDeviceStateAsync(State(ZhaTelemetryKeys.CoordinatorReady, true, ZhaExternalIds.CoordinatorSuffix));
+        _services.InMemoryIssueRegistry.OpenIssues.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_release_names_the_button_that_was_held()
     {
         await _plugin.IngestDiscoveredDeviceAsync(Described(Device(Endpoint(1, 0x0820, [ZhaClusters.Power], [ZhaClusters.OnOff, ZhaClusters.Level]))));

@@ -97,6 +97,8 @@ class Network:
         self.permit = False
         self.sequence = 0
         self.write = None
+        self.denied = False
+        self.changes = 0
         self.restore()
 
     def restore(self):
@@ -279,7 +281,17 @@ class Network:
     def control(self, request):
         action = request["action"]
         if action == "state":
-            return {"running": self.running, "permit": self.permit, "devices": [d.state() for d in self.devices]}
+            return {"changes": self.changes, "running": self.running, "permit": self.permit, "devices": [d.state() for d in self.devices]}
+        if action in ("erase", "move", "deny"):
+            if action == "erase":
+                self.erase()
+                self.forget_devices()
+            elif action == "move":
+                self.move()
+            else:
+                self.denied = True
+            self.persist()
+            return {"ok": True}
         device = next(d for d in self.devices if d.ieee == int(request["ieee"], 16))
         if action == "set":
             cluster, attribute = int(request["cluster"], 16), int(request["attribute"], 16)

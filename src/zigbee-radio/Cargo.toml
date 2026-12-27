@@ -11,9 +11,12 @@ serde_json = "=1.0.157"
 tokio = { version = "=1.55.1", features = ["io-std", "io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "=0.1.45"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+zigbee-ash = "=0.5.0"
+zigbee-ezsp = "=0.5.0"
 zigbee-host = "=0.5.0"
 zigbee-primitives = "=0.5.0"
 zigbee-zcl = "=0.5.0"
+zigbee-znp = "=0.5.0"
 
 [dev-dependencies]
 tokio = { version = "=1.55.1", features = ["test-util"] }

@@ -155,10 +155,23 @@ public sealed class CoordinatorTests : OwnSimulation
     public async Task Another_network_key_leaves_the_coordinators_network_alone()
     {
         await Simulation.StartAdapterAsync("0f1e2d3c4b5a69788796a5b4c3d2e1f0");
-        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "another Zigbee network");
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "The network key is not the one");
 
         await Simulation.StartAdapterAsync(Simulation.NetworkKey);
         await Simulation.HealthAsync(PluginHealthStatus.Healthy);
+    }
+
+    [Fact]
+    public async Task An_adapter_without_stored_data_leaves_a_foreign_network_alone_and_continues_its_own()
+    {
+        var changes = await Simulation.Coordinator.ChangesAsync();
+        await Simulation.StartAdapterWithoutDataAsync("0f1e2d3c4b5a69788796a5b4c3d2e1f0");
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "another Zigbee network");
+
+        await Simulation.StartAdapterWithoutDataAsync(Simulation.NetworkKey);
+        await Simulation.NetworkUpAsync();
+
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(changes);
     }
 
     [Fact]
@@ -177,6 +190,90 @@ public sealed class CoordinatorTests : OwnSimulation
             (await File.ReadAllBytesAsync(file.FullName)).AsSpan().IndexOf(raw).Should().Be(-1);
         }
     }
+}
+
+public sealed class NetworkIdentityTests : OwnSimulation
+{
+    private const string NewKey = "7d1f0c5ae98b42633f0e8d7c6b5a4910";
+
+    [Fact]
+    public async Task A_coordinator_that_lost_its_network_gets_a_new_one_only_when_the_operator_confirms()
+    {
+        await Simulation.Coordinator.EraseAsync();
+        var changes = await Simulation.Coordinator.ChangesAsync();
+        await Simulation.RestartAdapterAsync();
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "11 known devices");
+        (await StartNewNetworkAsync(confirm: true)).Should().BeOfType<ConfigFlowResult.Error>("the former key must not be used again");
+
+        await Simulation.StartAdapterAsync(NewKey);
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "The network key is not the one");
+        (await StartNewNetworkAsync(confirm: false)).Should().BeOfType<ConfigFlowResult.Retry>();
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(changes, "nobody has confirmed yet");
+
+        (await StartNewNetworkAsync(confirm: true)).Should().BeOfType<ConfigFlowResult.Finish>();
+
+        await Simulation.HealthAsync(PluginHealthStatus.Healthy);
+        Simulation.Sink.Reset();
+        (await Simulation.PairAsync("again")).Should().BeOfType<ConfigFlowResult.Finish>();
+        await Simulation.DiscoveredAsync<DiscoveredOutletDevice>(Devices.Plug);
+        await RestartAsync();
+        await SwitchPlugAsync(true);
+    }
+
+    [Fact]
+    public async Task A_new_network_is_not_started_on_a_coordinator_that_still_holds_one()
+    {
+        await Simulation.StartAdapterAsync(NewKey);
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "The network key is not the one");
+        var changes = await Simulation.Coordinator.ChangesAsync();
+
+        (await StartNewNetworkAsync(confirm: true)).Should().BeOfType<ConfigFlowResult.Error>().Which.Message.Should().Contain("another Zigbee network");
+
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(changes);
+        Simulation.Sink.Reset();
+        await Simulation.StartAdapterAsync(Simulation.NetworkKey);
+        await Simulation.DiscoveredAsync<DiscoveredOutletDevice>(Devices.Plug);
+        await SwitchPlugAsync(true);
+    }
+
+    [Fact]
+    public async Task A_coordinator_that_wrongly_denies_its_network_once_loses_nothing()
+    {
+        var changes = await Simulation.Coordinator.ChangesAsync();
+        await Simulation.Coordinator.DenyItsNetworkOnceAsync();
+        Simulation.Sink.Reset();
+        await Simulation.RestartAdapterAsync();
+
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "reports no network");
+        await Simulation.HealthAsync(PluginHealthStatus.Healthy);
+        await Simulation.DiscoveredAsync<DiscoveredOutletDevice>(Devices.Plug);
+
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(changes);
+        await SwitchPlugAsync(true);
+    }
+
+    [Fact]
+    public async Task The_network_is_recognised_after_it_changed_its_pan_id()
+    {
+        var changes = await Simulation.Coordinator.ChangesAsync();
+        await Simulation.Coordinator.ChangePanIdAsync();
+
+        await RestartAsync();
+
+        await SwitchPlugAsync(true);
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(changes);
+    }
+
+    private async Task RestartAsync()
+    {
+        Simulation.Sink.Reset();
+        await Simulation.RestartAdapterAsync();
+        await Simulation.DiscoveredAsync<DiscoveredOutletDevice>(Devices.Plug);
+        await Simulation.HealthAsync(PluginHealthStatus.Healthy);
+    }
+
+    private Task<ConfigFlowResult> StartNewNetworkAsync(bool confirm) =>
+        Simulation.SubmitAsync("new-network", "new", "new-network-confirm", new() { ["Confirm"] = confirm });
 }
 
 public sealed class PairingTests : OwnSimulation

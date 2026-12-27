@@ -129,6 +129,31 @@ public sealed class RadioLinkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_confirmed_new_network_is_ordered_once_and_without_waiting_for_the_pause()
+    {
+        Run();
+        var lost = await ProcessAsync(1);
+        lost.Say("""{"event":"failed","message":"It is gone.","code":"network_lost"}""");
+        lost.End();
+        await _changed.UntilAsync(() => _time.Timers == TimersPerStart, "the pause");
+        _link.Status.Should().Be(new RadioStatus(false, "It is gone.", "network_lost"));
+
+        var refused = _link.StartNewNetworkAsync(CancellationToken.None);
+        var second = await ProcessAsync(2);
+        second.Say("""{"event":"failed","message":"Enter a new key.","code":"network_key"}""");
+        second.End();
+        (await refused).Should().Be("Enter a new key.");
+        await _changed.UntilAsync(() => _time.Timers == TimersPerStart * 2, "the next pause");
+
+        var accepted = _link.StartNewNetworkAsync(CancellationToken.None);
+        (await ProcessAsync(3)).Say(Started);
+
+        (await accepted).Should().BeNull();
+        _processes.NewNetworks.Should().Equal(false, true, true);
+        (await _link.StartNewNetworkAsync(CancellationToken.None)).Should().Contain("running", "a network that runs is not given up");
+    }
+
+    [Fact]
     public async Task A_line_that_cannot_be_read_does_not_stop_the_radio()
     {
         Run();
@@ -161,8 +186,11 @@ public sealed class RadioLinkTests : IAsyncLifetime
 
         public IReadOnlyList<FakeProcess> Started => _started.ToArray();
 
-        public IRadioProcess Start()
+        public ConcurrentQueue<bool> NewNetworks { get; } = new();
+
+        public IRadioProcess Start(bool newNetwork)
         {
+            NewNetworks.Enqueue(newNetwork);
             var process = new FakeProcess(changed);
             _started.Enqueue(process);
             changed();

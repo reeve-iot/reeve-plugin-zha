@@ -73,6 +73,14 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
         return client;
     }
 
+    public Task EraseAsync() => AskAsync(new { action = "erase" });
+
+    public Task ChangePanIdAsync() => AskAsync(new { action = "move" });
+
+    public Task DenyItsNetworkOnceAsync() => AskAsync(new { action = "deny" });
+
+    public async Task<int> ChangesAsync() => (int)(await AskAsync(new { action = "state" }))["changes"]!;
+
     public Task DamageAsync(int frames) => AskAsync(new { action = "damage", frames });
 
     public Task RefuseAsync(string ieee, int? status) => AskAsync(new { action = "refuse", ieee, value = status });

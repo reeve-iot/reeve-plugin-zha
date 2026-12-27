@@ -350,6 +350,8 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
         public IReadOnlyList<string> Sent(int command) => [.. Requests.Where(request => request.Op == "send" && request.Command == command).Select(request => request.Payload!)];
 
+        public Task<string?> StartNewNetworkAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public async Task<RadioResponse> RequestAsync(RadioRequest request, CancellationToken cancellationToken)
         {
             _requests.Enqueue(request);

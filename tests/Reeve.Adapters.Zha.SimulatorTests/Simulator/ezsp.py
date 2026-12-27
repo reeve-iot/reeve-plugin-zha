@@ -183,6 +183,12 @@ class EmberCoordinator(Network):
     def save(self):
         return {"parameters": self.parameters.hex(), "key": self.key.hex()}
 
+    def erase(self):
+        self.parameters = self.key = b""
+
+    def move(self):
+        self.parameters = self.parameters[:8] + bytes(byte ^ 0x5A for byte in self.parameters[8:10]) + self.parameters[10:]
+
     def restart(self):
         self.running = False
         self.permit = False
@@ -253,7 +259,8 @@ class EmberCoordinator(Network):
 
     def network_init(self, reader):
         reader.take(2)
-        if not self.parameters:
+        denied, self.denied = self.denied, False
+        if not self.parameters or denied:
             return self.status(NOT_JOINED)
         self.after.append(self.start)
         return self.status(OK)
@@ -266,6 +273,7 @@ class EmberCoordinator(Network):
         return bytes([2 if self.running else 0])
 
     def set_security(self, reader):
+        self.changes += 1
         bitmask = reader.number(2)
         reader.take(16)
         key = reader.take(16)
@@ -288,9 +296,10 @@ class EmberCoordinator(Network):
     def leave_network(self, reader):
         if self.version >= FIRST_SL_STATUS_VERSION:
             reader.take(1)
+        self.changes += 1
         if not self.running:
             return self.status(INVALID_STATE)
-        self.parameters = self.key = b""
+        self.erase()
         self.running = False
         self.persist()
         self.after.append(lambda: self.callback(0x0019, self.status(NETWORK_DOWN)))
@@ -417,6 +426,7 @@ class EmberCoordinator(Network):
         return self.status(NOT_FOUND)
 
     def clear_keys(self, reader):
+        self.changes += 1
         return self.status(OK)
 
     def export_link_key(self, reader):

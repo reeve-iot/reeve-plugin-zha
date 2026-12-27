@@ -57,6 +57,13 @@ class ZStackCoordinator(Network):
         handler = {SYS: self.system, AF: self.application, ZDO: self.zdo, UTIL: self.util, APP: self.commission}
         handler[subsystem](command, data)
 
+    def erase(self):
+        self.nv.clear()
+        self.extended.clear()
+
+    def move(self):
+        self.nv[0x0083] = bytes(byte ^ 0x5A for byte in self.nv[0x0083])
+
     def restart(self):
         self.buffer = b""
         self.reset()
@@ -95,6 +102,7 @@ class ZStackCoordinator(Network):
         elif command == 0x09:
             item, offset, length = struct.unpack_from("<HBB", data)
             self.nv[item] = self.nv.get(item, b"")[:offset] + data[4:4 + length]
+            self.changes += item == 0x0003 and any(data[4:4 + length])
             self.persist()
             self.reply(SYS, command)
         elif command == 0x12:
@@ -145,7 +153,8 @@ class ZStackCoordinator(Network):
 
     def zdo(self, command, data):
         if command == 0x40:
-            known = 0x003A in self.nv
+            known = 0x003A in self.nv and not self.denied
+            self.denied = False
             self.reply(ZDO, command, b"\x00" if known else b"\x02")
             if known:
                 self.start()

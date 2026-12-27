@@ -828,9 +828,12 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zigbee-ash",
+ "zigbee-ezsp",
  "zigbee-host",
  "zigbee-primitives",
  "zigbee-zcl",
+ "zigbee-znp",
 ]
 
 [[package]]

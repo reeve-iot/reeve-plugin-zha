@@ -73,6 +73,8 @@ pub enum Event {
     },
     Failed {
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<&'static str>,
     },
     Permit {
         seconds: u8,

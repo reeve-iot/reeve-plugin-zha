@@ -1,5 +1,8 @@
+mod coordinator;
 mod frames;
+mod guard;
 mod network;
+mod problem;
 mod protocol;
 mod store;
 mod support;
@@ -7,24 +10,33 @@ mod values;
 mod watch;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use zigbee_host::port::{self, FlowControl};
+use zigbee_host::port::{self, FlowControl, Port};
 use zigbee_host::{
     install_code, probe, Adapter, AnyAdapter, Device, Host, HostConfig, HostError, HostEvent,
-    NcpKind, RawZcl, StartMode, StartOutcome, HOST_ENDPOINT,
+    NcpKind, NetworkSettings, RawZcl, StartMode, StartOutcome, HOST_ENDPOINT,
 };
 use zigbee_primitives::Ieee;
 use zigbee_zcl::defs::FieldKind;
 use zigbee_zcl::foundation::ReportingConfig;
 use zigbee_zcl::{cluster_id, DataType, Direction, FrameType, Value};
 
+use coordinator::Coordinator;
+use guard::Guarded;
+use problem::Problem;
 use protocol::{Description, Event, Failure, Operation, Request};
+use store::Store;
 
 const BAUD: u32 = 115_200;
+const NEW_NETWORK: &str = "new-network";
+const OPEN_ATTEMPTS: u32 = 20;
+const OPEN_PAUSE: Duration = Duration::from_millis(100);
 const REMOTE_CLUSTERS: [u16; 3] = [
     cluster_id::ON_OFF,
     cluster_id::LEVEL_CONTROL,
@@ -33,7 +45,6 @@ const REMOTE_CLUSTERS: [u16; 3] = [
 const THERMOSTAT_RUNNING_STATE: u16 = 0x0029;
 const MEASURED_VALUE: u16 = 0x0000;
 
-type Coordinator = Host<AnyAdapter>;
 type Numbers = BTreeMap<u16, Option<f64>>;
 
 #[tokio::main]
@@ -47,8 +58,11 @@ async fn main() {
     let writer = tokio::spawn(write_events(outgoing));
     let failure = run(&events).await.err();
     let failed = failure.is_some();
-    if let Some(message) = failure {
-        let _ = events.send(Event::Failed { message });
+    if let Some(problem) = failure {
+        let _ = events.send(Event::Failed {
+            message: problem.to_string(),
+            code: problem.code(),
+        });
     }
     drop(events);
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), writer).await;
@@ -68,42 +82,125 @@ async fn write_events(mut outgoing: UnboundedReceiver<Event>) {
     }
 }
 
-async fn run(events: &UnboundedSender<Event>) -> Result<(), String> {
-    let mut arguments = std::env::args().skip(1);
-    let (Some(path), Some(directory), Some(channel)) =
-        (arguments.next(), arguments.next(), arguments.next())
-    else {
-        return Err("usage: zigbee-radio <port> <directory> <channel>".into());
+async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let (path, directory, channel, new_network) = match arguments.as_slice() {
+        [path, directory, channel] => (path, directory, channel, false),
+        [path, directory, channel, option] if option == NEW_NETWORK => {
+            (path, directory, channel, true)
+        }
+        _ => return Err("usage: zigbee-radio <port> <directory> <channel> [new-network]".into()),
     };
     let channel = channel
         .parse()
         .map_err(|_| format!("{channel} is not a Zigbee channel."))?;
     let key = std::env::var("ZIGBEE_NETWORK_KEY").map_err(|_| "No network key is configured.")?;
     let settings = network::settings(&key, channel)?;
-    let devices = store::prepare(&PathBuf::from(directory))?;
+    let identity = settings.extended_pan_id.to_string();
+    let mut store = Store::open(Path::new(directory), &identity)?;
 
-    let kind = detect(&path).await?;
-    let io = port::open(&path, BAUD, FlowControl::None)
-        .await
-        .map_err(|error| format!("The coordinator at {path} cannot be opened: {error}"))?;
-    let (adapter, adapter_events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
-    let config = HostConfig {
-        store_path: Some(devices),
-        ..HostConfig::default()
-    };
-    let mode = StartMode::Normal {
-        settings,
-        replace_other: false,
-    };
-    let (host, received) = Host::start(adapter, adapter_events, mode, config)
-        .await
-        .map_err(describe)?;
+    let kind;
+    let may_form;
+    if new_network {
+        store.check_replacement()?;
+        kind = detect(path).await?;
+        match start(path, kind, &settings, &store, false).await {
+            Ok((host, _)) => stop(&host).await,
+            Err(Problem::NetworkLost { .. }) => {}
+            Err(problem) => return Err(problem),
+        }
+        store.replace()?;
+        may_form = true;
+    } else {
+        may_form = store.may_form()?;
+        kind = detect(path).await?;
+        if may_form {
+            store.begin()?;
+        }
+    }
 
-    let result = serve(&host, received, events).await;
+    let (host, received) = start(path, kind, &settings, &store, may_form).await?;
+    let result = match store.finish() {
+        Ok(()) => serve(&host, received, events).await.map_err(Problem::from),
+        Err(problem) => Err(problem),
+    };
+    stop(&host).await;
+    result
+}
+
+async fn stop(host: &Host<Coordinator>) {
     if let Err(error) = host.shutdown().await {
         tracing::error!(%error, "writing the device list");
     }
-    result
+}
+
+type Running = (Host<Coordinator>, UnboundedReceiver<HostEvent>);
+
+async fn start(
+    path: &str,
+    kind: NcpKind,
+    settings: &NetworkSettings,
+    store: &Store,
+    may_form: bool,
+) -> Result<Running, Problem> {
+    let mut settings = settings.clone();
+    let mut may_form = may_form;
+    let mut other_pan_id = false;
+    loop {
+        let io = open(path).await?;
+        let (io, stopped) = Guarded::new(io, kind, may_form);
+        let (adapter, adapter_events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
+        let (coordinator, found) = Coordinator::new(adapter);
+        let config = HostConfig {
+            store_path: Some(store.devices()),
+            ..HostConfig::default()
+        };
+        let mode = StartMode::Normal {
+            settings: settings.clone(),
+            replace_other: false,
+        };
+        let error = match Host::start(coordinator, adapter_events, mode, config).await {
+            Ok(running) => return Ok(running),
+            Err(error) => error,
+        };
+        if stopped.load(Ordering::SeqCst) {
+            return Err(Problem::NetworkLost {
+                known_devices: store.known_devices(),
+            });
+        }
+        let found = found.lock().ok().and_then(|mut found| found.take());
+        match (error, found) {
+            (HostError::NetworkMismatch { found: described }, Some(network)) => {
+                if network.extended_pan_id != settings.extended_pan_id {
+                    return Err(Problem::ForeignNetwork { found: described });
+                }
+                if other_pan_id || network.pan_id == settings.pan_id {
+                    return Err(Problem::ChangedKey);
+                }
+                tracing::info!("the network has changed its PAN id");
+                settings.pan_id = network.pan_id;
+                other_pan_id = true;
+                may_form = false;
+            }
+            (error, _) => return Err(describe(error).into()),
+        }
+    }
+}
+
+async fn open(path: &str) -> Result<Port, String> {
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        match port::open(path, BAUD, FlowControl::None).await {
+            Ok(io) => return Ok(io),
+            Err(error) if attempts == OPEN_ATTEMPTS => {
+                return Err(format!(
+                    "The coordinator at {path} cannot be opened: {error}"
+                ))
+            }
+            Err(_) => tokio::time::sleep(OPEN_PAUSE).await,
+        }
+    }
 }
 
 async fn detect(path: &str) -> Result<NcpKind, String> {
@@ -116,16 +213,11 @@ async fn detect(path: &str) -> Result<NcpKind, String> {
 }
 
 fn describe(error: HostError) -> String {
-    match error {
-        HostError::NetworkMismatch { found } => format!(
-            "The coordinator already runs another Zigbee network ({found}). It is left as it is. Enter that network's key only if this plugin formed it; otherwise reset the coordinator or use another one."
-        ),
-        other => format!("The coordinator did not start: {other}."),
-    }
+    format!("The coordinator did not start: {error}.")
 }
 
 async fn serve(
-    host: &Coordinator,
+    host: &Host<Coordinator>,
     mut received: UnboundedReceiver<HostEvent>,
     events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
@@ -170,7 +262,7 @@ fn is_vendor_specific(frame: &[u8]) -> bool {
     frame.first().is_some_and(|control| control & 0x04 != 0)
 }
 
-fn forward(host: &Coordinator, event: HostEvent, events: &UnboundedSender<Event>) {
+fn forward(host: &Host<Coordinator>, event: HostEvent, events: &UnboundedSender<Event>) {
     let send = |event| {
         let _ = events.send(event);
     };
@@ -268,7 +360,7 @@ fn numbers<'a>(attributes: impl Iterator<Item = (u16, &'a Value)>) -> Numbers {
         .collect()
 }
 
-async fn configure(host: &Coordinator, device: &Device) {
+async fn configure(host: &Host<Coordinator>, device: &Device) {
     for endpoint in &device.endpoints {
         for cluster in REMOTE_CLUSTERS {
             if endpoint.output_clusters.contains(&cluster) {
@@ -319,7 +411,7 @@ async fn configure(host: &Coordinator, device: &Device) {
 }
 
 async fn report_to_host(
-    host: &Coordinator,
+    host: &Host<Coordinator>,
     ieee: Ieee,
     endpoint: u8,
     cluster: u16,
@@ -331,7 +423,7 @@ async fn report_to_host(
         .map(|_| ())
 }
 
-fn accept(host: &Coordinator, line: &str, events: &UnboundedSender<Event>) {
+fn accept(host: &Host<Coordinator>, line: &str, events: &UnboundedSender<Event>) {
     let request: Request = match serde_json::from_str(line) {
         Ok(request) => request,
         Err(error) => {
@@ -351,7 +443,10 @@ fn accept(host: &Coordinator, line: &str, events: &UnboundedSender<Event>) {
     });
 }
 
-async fn perform(host: &Coordinator, operation: Operation) -> Result<Option<Numbers>, Failure> {
+async fn perform(
+    host: &Host<Coordinator>,
+    operation: Operation,
+) -> Result<Option<Numbers>, Failure> {
     match operation {
         Operation::Permit { seconds } => host.permit_join(seconds, None).await.map_err(failure)?,
         Operation::InstallCode { ieee, code } => {
@@ -431,7 +526,7 @@ async fn perform(host: &Coordinator, operation: Operation) -> Result<Option<Numb
 }
 
 async fn command(
-    host: &Coordinator,
+    host: &Host<Coordinator>,
     ieee: Ieee,
     endpoint: u8,
     cluster: u16,

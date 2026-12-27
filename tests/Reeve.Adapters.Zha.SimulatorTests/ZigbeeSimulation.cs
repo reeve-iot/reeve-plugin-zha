@@ -68,7 +68,12 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
         await StateAsync<OutletDevice>(Devices.Plug, plug => plug.Power?.Voltage is not null);
     }
 
-    public async Task StartAdapterAsync(string networkKey)
+    public Task StartAdapterAsync(string networkKey) => _adapter is null ? StartAdapterWithoutDataAsync(networkKey) : _adapter.RestartAsync(networkKey);
+
+    public Task NetworkUpAsync() =>
+        UntilAsync(() => AdapterOutput.Any(line => line.Contains("Zigbee network up", StringComparison.Ordinal)) ? this : null, "the network to come up");
+
+    public async Task StartAdapterWithoutDataAsync(string networkKey)
     {
         if (_adapter is not null) await _adapter.DisposeAsync();
         _adapter = AdapterProcess.Start(Coordinator.Port, Host.GatewayUrl, _workload, networkKey, _changed.Raise);

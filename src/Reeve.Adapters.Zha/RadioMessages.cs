@@ -43,7 +43,7 @@ internal record RadioEvent;
 
 internal sealed record RadioStarted(string Coordinator, string Kind, string Firmware, int Channel, bool Formed) : RadioEvent;
 
-internal sealed record RadioFailed(string Message) : RadioEvent;
+internal sealed record RadioFailed(string Message, string? Code = null) : RadioEvent;
 
 internal sealed record RadioPermit(int Seconds) : RadioEvent;
 

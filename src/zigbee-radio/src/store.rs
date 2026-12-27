@@ -1,28 +1,171 @@
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use zigbee_host::store::{load, write_atomic};
+
+use crate::problem::Problem;
 
 const DEVICES: &str = "devices.json";
 const PREVIOUS: &str = "devices.previous.json";
+const NETWORK: &str = "network.json";
 
-pub fn prepare(directory: &Path) -> Result<PathBuf, String> {
-    let devices = directory.join(DEVICES);
-    let previous = directory.join(PREVIOUS);
-    match std::fs::metadata(&devices) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(devices),
-        Err(error) => Err(format!("The device list {} cannot be read: {error}", devices.display())),
-        Ok(found) if found.len() == 0 => Err(format!(
-            "The device list {} is empty. Copy {} over it to restore the list from the last start, or delete it to start with an empty one.",
-            devices.display(),
-            previous.display()
-        )),
-        Ok(_) => std::fs::copy(&devices, &previous)
-            .map(|_| devices)
-            .map_err(|error| format!("The device list cannot be copied to {}: {error}", previous.display())),
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum State {
+    Forming,
+    Formed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Network {
+    extended_pan_id: String,
+    state: State,
+    retired: Vec<String>,
+}
+
+pub struct Store {
+    directory: PathBuf,
+    identity: String,
+    network: Option<Network>,
+    known_devices: usize,
+}
+
+impl Store {
+    pub fn open(directory: &Path, identity: &str) -> Result<Store, Problem> {
+        let network = read_network(&directory.join(NETWORK))?;
+        let known_devices = check_devices(directory)?;
+        Ok(Store {
+            directory: directory.into(),
+            identity: identity.into(),
+            network,
+            known_devices,
+        })
     }
+
+    pub fn devices(&self) -> PathBuf {
+        self.directory.join(DEVICES)
+    }
+
+    pub fn known_devices(&self) -> usize {
+        self.known_devices
+    }
+
+    pub fn may_form(&self) -> Result<bool, Problem> {
+        match &self.network {
+            None => Ok(self.known_devices == 0 && !self.directory.join(PREVIOUS).exists()),
+            Some(network) if network.retired.contains(&self.identity) => Err(Problem::RetiredKey),
+            Some(network) if network.state == State::Forming && self.known_devices == 0 => Ok(true),
+            Some(network) if network.extended_pan_id == self.identity => Ok(false),
+            Some(_) => Err(Problem::OtherKey),
+        }
+    }
+
+    pub fn begin(&mut self) -> Result<(), Problem> {
+        self.write(State::Forming, self.retired())
+    }
+
+    pub fn finish(&mut self) -> Result<(), Problem> {
+        self.write(State::Formed, self.retired())
+    }
+
+    pub fn check_replacement(&self) -> Result<(), Problem> {
+        match &self.network {
+            None if self.known_devices > 0 => Err(Problem::Storage(format!(
+                "{NETWORK} is missing, so the former network key is not known. Remove the volume of the adapter and enter a new network key."
+            ))),
+            Some(network)
+                if network.extended_pan_id == self.identity
+                    || network.retired.contains(&self.identity) =>
+            {
+                Err(Problem::RetiredKey)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn replace(&mut self) -> Result<(), Problem> {
+        self.check_replacement()?;
+        let mut retired = self.retired();
+        if let Some(network) = &self.network {
+            retired.push(network.extended_pan_id.clone());
+        }
+        for name in [DEVICES, PREVIOUS] {
+            match std::fs::remove_file(self.directory.join(name)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => {
+                    return Err(Problem::Storage(format!(
+                        "{name} cannot be removed: {error}"
+                    )))
+                }
+                _ => {}
+            }
+        }
+        self.known_devices = 0;
+        self.write(State::Forming, retired)
+    }
+
+    fn retired(&self) -> Vec<String> {
+        self.network
+            .as_ref()
+            .map(|network| network.retired.clone())
+            .unwrap_or_default()
+    }
+
+    fn write(&mut self, state: State, retired: Vec<String>) -> Result<(), Problem> {
+        let network = Network {
+            extended_pan_id: self.identity.clone(),
+            state,
+            retired,
+        };
+        if self.network.as_ref() != Some(&network) {
+            let text = serde_json::to_vec(&network)
+                .map_err(|error| Problem::Storage(error.to_string()))?;
+            write_atomic(&self.directory.join(NETWORK), &text).map_err(|error| {
+                Problem::Storage(format!("{NETWORK} cannot be written: {error}"))
+            })?;
+            self.network = Some(network);
+        }
+        Ok(())
+    }
+}
+
+fn read_network(path: &Path) -> Result<Option<Network>, Problem> {
+    let text = match std::fs::read(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(Problem::Storage(format!(
+                "{NETWORK} cannot be read: {error}"
+            )))
+        }
+        Ok(text) => text,
+    };
+    serde_json::from_slice(&text).map(Some).map_err(|error| {
+        Problem::Storage(format!(
+            "{NETWORK} is damaged: {error}. Restore it from a copy of the volume."
+        ))
+    })
+}
+
+fn check_devices(directory: &Path) -> Result<usize, Problem> {
+    let devices = directory.join(DEVICES);
+    let known = load(&devices).map_err(|error| {
+        Problem::Storage(format!(
+            "{error}. Copy {PREVIOUS} over {DEVICES} to restore the list from the last start."
+        ))
+    })?;
+    if !known.is_empty() {
+        std::fs::copy(&devices, directory.join(PREVIOUS))
+            .map_err(|error| Problem::Storage(format!("{PREVIOUS} cannot be written: {error}")))?;
+    }
+    Ok(known.len())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ONE_DEVICE: &str = r#"{"version":1,"devices":[{"ieee":"00158d0000000001","nwk":6657}]}"#;
 
     struct Folder(PathBuf);
 
@@ -33,6 +176,14 @@ mod tests {
             std::fs::create_dir_all(&path).unwrap();
             Folder(path)
         }
+
+        fn put(&self, name: &str, text: &str) {
+            std::fs::write(self.0.join(name), text).unwrap();
+        }
+
+        fn open(&self, identity: &str) -> Store {
+            Store::open(&self.0, identity).unwrap()
+        }
     }
 
     impl Drop for Folder {
@@ -42,22 +193,79 @@ mod tests {
     }
 
     #[test]
-    fn an_emptied_device_list_stops_the_start_and_keeps_the_last_good_copy() {
-        let folder = Folder::new("emptied");
-        std::fs::write(folder.0.join(DEVICES), "known devices").unwrap();
-        prepare(&folder.0).unwrap();
-        std::fs::write(folder.0.join(DEVICES), "").unwrap();
-
-        assert!(prepare(&folder.0).unwrap_err().contains(PREVIOUS));
-        assert_eq!(
-            std::fs::read_to_string(folder.0.join(PREVIOUS)).unwrap(),
-            "known devices"
+    fn only_a_store_without_a_network_may_form_one() {
+        let folder = Folder::new("first");
+        let mut store = folder.open("a");
+        assert!(matches!(store.may_form(), Ok(true)));
+        store.begin().unwrap();
+        assert!(
+            matches!(folder.open("a").may_form(), Ok(true)),
+            "the first forming was cut off"
         );
+        store.finish().unwrap();
+        assert!(matches!(folder.open("a").may_form(), Ok(false)));
+        assert!(matches!(
+            folder.open("b").may_form(),
+            Err(Problem::OtherKey)
+        ));
     }
 
     #[test]
-    fn a_first_start_needs_no_device_list() {
-        let folder = Folder::new("first");
-        assert!(prepare(&folder.0).is_ok());
+    fn known_devices_forbid_forming_whatever_else_is_missing() {
+        let folder = Folder::new("devices");
+        folder.put(DEVICES, ONE_DEVICE);
+        assert!(matches!(folder.open("a").may_form(), Ok(false)));
+        assert!(folder.open("a").check_replacement().is_err());
+        folder.open("a").write(State::Forming, Vec::new()).unwrap();
+        assert!(matches!(folder.open("a").may_form(), Ok(false)));
+        std::fs::remove_file(folder.0.join(DEVICES)).unwrap();
+        std::fs::remove_file(folder.0.join(NETWORK)).unwrap();
+        assert!(matches!(folder.open("a").may_form(), Ok(false)));
+    }
+
+    #[test]
+    fn damaged_files_stop_the_start_and_keep_the_last_good_copy() {
+        let folder = Folder::new("damaged");
+        folder.put(DEVICES, ONE_DEVICE);
+        folder.open("a");
+        for damaged in ["", "{"] {
+            folder.put(DEVICES, damaged);
+            assert!(
+                matches!(Store::open(&folder.0, "a"), Err(Problem::Storage(text)) if text.contains(PREVIOUS))
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(folder.0.join(PREVIOUS)).unwrap(),
+            ONE_DEVICE
+        );
+        std::fs::remove_file(folder.0.join(DEVICES)).unwrap();
+        for damaged in ["", "{", "{}"] {
+            folder.put(NETWORK, damaged);
+            assert!(matches!(
+                Store::open(&folder.0, "a"),
+                Err(Problem::Storage(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_new_network_needs_a_key_that_was_never_used_and_begins_without_devices() {
+        let folder = Folder::new("replaced");
+        folder.open("a").finish().unwrap();
+        folder.put(DEVICES, ONE_DEVICE);
+        assert!(matches!(
+            folder.open("a").replace(),
+            Err(Problem::RetiredKey)
+        ));
+        folder.open("b").replace().unwrap();
+        let mut second = folder.open("b");
+        assert_eq!(second.known_devices(), 0);
+        assert!(matches!(second.may_form(), Ok(true)));
+        second.finish().unwrap();
+        assert!(matches!(
+            folder.open("a").may_form(),
+            Err(Problem::RetiredKey)
+        ));
+        assert!(folder.open("a").replace().is_err());
     }
 }

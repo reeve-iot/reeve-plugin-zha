@@ -3,13 +3,15 @@ using System.Text.Json;
 
 namespace Reeve.Adapters.Zha;
 
-internal sealed record RadioStatus(bool Ready, string? Error);
+internal sealed record RadioStatus(bool Ready, string? Error, string? Problem = null);
 
 internal interface IRadio
 {
     RadioStatus? Status { get; }
 
     Task<RadioResponse> RequestAsync(RadioRequest request, CancellationToken cancellationToken);
+
+    Task<string?> StartNewNetworkAsync(CancellationToken cancellationToken);
 }
 
 internal sealed class RadioLink(
@@ -26,6 +28,9 @@ internal sealed class RadioLink(
 
     private readonly ConcurrentDictionary<long, TaskCompletionSource<RadioResponse>> _pending = new();
     private readonly SemaphoreSlim _writing = new(1, 1);
+    private readonly Lock _gate = new();
+    private TaskCompletionSource<string?>? _newNetwork;
+    private CancellationTokenSource? _pause;
     private IRadioProcess? _process;
     private volatile RadioStatus? _status;
     private long _lastId;
@@ -45,36 +50,74 @@ internal sealed class RadioLink(
         while (!stopping.IsCancellationRequested)
         {
             var startedAt = time.GetTimestamp();
-            string failure;
+            RadioFailed failure;
+            var newNetwork = TakeNewNetworkRequest();
             try
             {
-                failure = await RunOnceAsync(received, statusChanged, stopping);
+                failure = await RunOnceAsync(newNetwork, received, statusChanged, stopping);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
+                newNetwork?.TrySetResult("The adapter is stopping.");
                 return;
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "The Zigbee radio process failed");
-                failure = ex.Message;
+                failure = new RadioFailed(ex.Message);
             }
-            SetStatus(new RadioStatus(false, failure), statusChanged);
+            newNetwork?.TrySetResult(failure.Message);
+            SetStatus(new RadioStatus(false, failure.Message, failure.Code), statusChanged);
 
             if (time.GetElapsedTime(startedAt) > LongestPause) pause = InitialPause;
-            logger.LogWarning("The Zigbee radio stopped: {Reason} It starts again in {Seconds} s", failure, pause.TotalSeconds);
-            await Task.Delay(pause, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            logger.LogWarning("The Zigbee radio stopped: {Reason} It starts again in {Seconds} s", failure.Message, pause.TotalSeconds);
+            await PauseAsync(pause, stopping);
             pause = TimeSpan.FromTicks(Math.Min(LongestPause.Ticks, pause.Ticks * 2));
         }
     }
 
-    private async Task<string> RunOnceAsync(Action<RadioEvent> received, Action statusChanged, CancellationToken stopping)
+    public async Task<string?> StartNewNetworkAsync(CancellationToken cancellationToken)
     {
-        await using var process = processes.Start();
+        if (options.ConfigurationError is { } error) return error;
+        if (Status is not { Ready: false }) return "The Zigbee network is running or starting. A new one can only be started when the coordinator holds none.";
+        TaskCompletionSource<string?> request;
+        lock (_gate)
+        {
+            request = _newNetwork ??= new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pause?.Cancel();
+        }
+        return await request.Task.WaitAsync(cancellationToken);
+    }
+
+    private TaskCompletionSource<string?>? TakeNewNetworkRequest()
+    {
+        lock (_gate)
+        {
+            var request = _newNetwork;
+            _newNetwork = null;
+            return request;
+        }
+    }
+
+    private async Task PauseAsync(TimeSpan pause, CancellationToken stopping)
+    {
+        using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        lock (_gate)
+        {
+            if (_newNetwork is not null) return;
+            _pause = interrupted;
+        }
+        await Task.Delay(pause, time, interrupted.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        lock (_gate) _pause = null;
+    }
+
+    private async Task<RadioFailed> RunOnceAsync(TaskCompletionSource<string?>? newNetwork, Action<RadioEvent> received, Action statusChanged, CancellationToken stopping)
+    {
+        await using var process = processes.Start(newNetwork is not null);
         using var starting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         using var startDeadline = time.CreateTimer(_ => starting.Cancel(), null, StartTimeout, Timeout.InfiniteTimeSpan);
         var waiting = starting.Token;
-        string? failure = null;
+        RadioFailed? failure = null;
         try
         {
             while (await process.Lines.WaitToReadAsync(waiting))
@@ -89,7 +132,7 @@ internal sealed class RadioLink(
                     }
                     if (message is RadioFailed failed)
                     {
-                        failure = failed.Message;
+                        failure = failed;
                         continue;
                     }
                     if (message is RadioStarted started)
@@ -102,19 +145,20 @@ internal sealed class RadioLink(
                         SetStatus(new RadioStatus(true, null), statusChanged);
                     }
                     received(message);
+                    if (message is RadioStarted) newNetwork?.TrySetResult(null);
                 }
             }
         }
         catch (OperationCanceledException) when (!stopping.IsCancellationRequested)
         {
-            failure = $"The coordinator did not start within {StartTimeout.TotalSeconds:0} s.";
+            failure = new RadioFailed($"The coordinator did not start within {StartTimeout.TotalSeconds:0} s.");
         }
         finally
         {
             _process = null;
             FailPending();
         }
-        return failure ?? "The radio process ended without a reason. Its output is in the adapter log.";
+        return failure ?? new RadioFailed("The radio process ended without a reason. Its output is in the adapter log.");
     }
 
     private RadioEvent? Parse(string line)

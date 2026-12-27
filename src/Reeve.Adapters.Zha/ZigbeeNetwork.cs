@@ -71,6 +71,9 @@ internal sealed class ZigbeeNetwork(
             case RadioFrame { Cluster: ZhaClusters.Tuya } frame:
                 if (_devices.TryGetValue(frame.Ieee, out var sender)) ReceiveTuya(sender, frame);
                 break;
+            case RadioStarted { Formed: true }:
+                foreach (var ieee in _devices.Keys) Forget(ieee);
+                break;
             case RadioSeen seen:
                 if (!_devices.TryGetValue(seen.Ieee, out var device)) break;
                 MarkHeard(device);
@@ -188,6 +191,9 @@ internal sealed class ZigbeeNetwork(
         { Action: ZhaControlActions.StopPairing, FlowId: { } flow } => await StopPairingAsync(flow, cancellationToken),
         { Action: ZhaControlActions.Remove, Ieee: { } ieee } => await RemoveAsync(ieee, control.Force == true, cancellationToken),
         { Action: ZhaControlActions.Interview, Ieee: { } ieee } => await InterviewAsync(ieee, cancellationToken),
+        { Action: ZhaControlActions.NewNetwork } => await radio.StartNewNetworkAsync(cancellationToken) is { } refusal
+            ? new CommandOutcome(ZhaErrorCodes.CoordinatorUnavailable, refusal)
+            : CommandOutcome.Done,
         _ => new CommandOutcome(ZhaErrorCodes.InvalidRequest, $"The adapter cannot carry out '{control.Action}' with these values."),
     };
 
@@ -581,6 +587,7 @@ internal sealed class ZigbeeNetwork(
     {
         var message = Message(ZhaExternalIds.CoordinatorSuffix, ZhaTelemetryKeys.CoordinatorReady, status.Ready);
         if (status.Error is { } error) message.Telemetry[ZhaTelemetryKeys.CoordinatorError] = error;
+        if (status.Problem is { } problem) message.Telemetry[ZhaTelemetryKeys.CoordinatorProblem] = problem;
         return message;
     }
 

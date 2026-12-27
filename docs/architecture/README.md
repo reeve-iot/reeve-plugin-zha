@@ -20,8 +20,7 @@ appending.
 ## The radio process
 
 The adapter starts `zigbee-radio <port> <directory> <channel>`, where the port is a path under `/dev` or
-`tcp://host:port`, with the network key in `ZIGBEE_NETWORK_KEY`, and removes
-the workload token and its own key variable from that environment. Requests go to standard input and events come from
+`tcp://host:port`, with the network key in `ZIGBEE_NETWORK_KEY`, and removes the workload token and its own key variable from that environment. Requests go to standard input and events come from
 standard output, one JSON object per line; the log goes to standard error. The process ends when its standard input
 closes, on SIGTERM, and when the coordinator fails; it then sends `failed` with the reason. It asks the coordinator for
 its network every 60 seconds, so that a coordinator that vanished from the network without closing the connection is
@@ -31,8 +30,15 @@ The adapter starts it again after a pause that doubles from 1 to 60 seconds, and
 longer than a minute. A process that does not report a running network within 60 seconds is stopped. When the process
 ends, every open request fails at once.
 
-PAN id and extended PAN id are derived from the network key with a one-way function. No other network state is kept
-outside the coordinator.
+PAN id and extended PAN id are derived from the network key with a one-way function. A network is recognised by its
+extended PAN id and key; the PAN id is taken from the coordinator, because a network may change it.
+
+`network.json` in the adapter's volume records the extended PAN id of the network, whether it has been formed, and the
+former ones, whose keys are refused. A network may be formed only while the volume knows neither a formed network nor a
+device. In every other case the radio process examines each command to the coordinator and stops before one that would
+form or erase a network, so that a coordinator that wrongly reports no network loses nothing. The action **Start a new
+Zigbee network** starts the process once with the additional argument `new-network`: it first makes sure that the
+coordinator holds no network, then forgets the devices and forms the new one.
 
 A frame with a manufacturer code is ignored, because its attribute numbers overlap the standard ones. A value that Zigbee
 defines as invalid is sent as `null` and removes the reading.
