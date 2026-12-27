@@ -2,17 +2,16 @@
 
 **How does this differ from the Zigbee2MQTT plugin?**
 That plugin connects Reeve to a Zigbee2MQTT that you run, with an MQTT broker. Here Reeve runs the network itself.
-Zigbee2MQTT knows thousands of devices individually; this plugin knows the standard functions of Zigbee and nothing
-about single products. If your devices work with Zigbee2MQTT, there is no reason to change.
 
 **Can I use both?**
 Yes, with two coordinators and two networks. One coordinator serves one program.
 
-**Can I take my existing network with me?**
-No. The devices must be paired again.
+**How do I move from Zigbee2MQTT or ZHA?**
+Reset the coordinator with its own tool or use a second one, then pair the devices with Reeve. See
+[the network key](operations/README.md#the-network-key).
 
 **Is this Home Assistant's ZHA?**
-No. It has the same purpose, and its own code.
+It has the same purpose, and its own code.
 
 **Does the plugin itself access the USB port?**
 No. Reeve deploys the adapter as a workload on the node with the coordinator and gives only that container the device.

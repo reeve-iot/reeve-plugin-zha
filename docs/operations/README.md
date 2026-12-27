@@ -80,7 +80,7 @@ The volume `data` holds `devices.json`, the list of devices, `devices.previous.j
 |---|---|
 | The adapter, or an update of it | None. |
 | The volume `data` | The network continues, but the adapter does not know its devices. Pair each of them again; they keep their identity. |
-| The coordinator, or its memory | The network is gone. **There is no backup of a coordinator.** Every device must be paired again. |
+| The coordinator, or its memory | The coordinator holds the network. With another one, pair every device again; they keep their identity. |
 | The network key | The adapter cannot open the network any more. |
 
 If `devices.json` is empty, the adapter refuses to start and says so, instead of forgetting every device. Copy

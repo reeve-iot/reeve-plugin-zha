@@ -1,7 +1,7 @@
 {
   "pluginTypeId": "zha",
   "displayName": "Zigbee (ZHA)",
-  "description": "Pair and control Zigbee devices from Reeve with a USB Zigbee coordinator, without MQTT. Experimental.",
+  "description": "Pair and control Zigbee devices from Reeve with a USB Zigbee coordinator, without MQTT.",
   "version": "REPLACED_BY_CI",
   "dllAssetName": "Reeve.Plugins.Zha.dll",
   "sha256": "REPLACED_BY_CI",

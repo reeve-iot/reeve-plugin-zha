@@ -45,7 +45,7 @@ sends them with the description of the device. A meter whose scale is unknown ha
 
 A command is a list of steps for one device. The adapter sends them in order and stops at the first that fails; commands
 for one device wait for each other, those for different devices do not. A step succeeds when the device answers with
-success. The command itself never changes the state. After a successful command the adapter reads the changed attributes
+success; a battery device has up to 20 seconds to wake. The command itself never changes the state. After a successful command the adapter reads the changed attributes
 back, except for covers, which report while they move.
 
 At most four devices are described, read or asked in the background at a time.
@@ -87,8 +87,6 @@ property. The first endpoint that has a reading gives it its plain name; on anot
 | 0x0702 Metering | Energy, power | with the device's scale, only if it counts kWh |
 | 0x0B04 Electrical Measurement | Power, voltage, current | with the device's scale. Its power is preferred to that of Metering |
 
-Everything else a device offers is left out.
-
 ### Remote controls
 
 | Command from the remote | Event |
@@ -102,9 +100,3 @@ Everything else a device offers is left out.
 | any other command of these clusters | raw |
 
 On a remote with several endpoints, the buttons of the next endpoint begin at 4, then 8.
-
-## Known limitations
-
-- The library ignores the status in a device's answer to the request to leave.
-- A command to a battery device waits up to 20 seconds for it to wake.
-- The simulator covers the Z-Stack protocol only. The EmberZNet and deCONZ paths of the library are not tested here.
