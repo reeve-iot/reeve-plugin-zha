@@ -82,6 +82,7 @@ pub enum Event {
     },
     Device {
         device: Description,
+        interviewed: bool,
     },
     Attributes {
         ieee: String,

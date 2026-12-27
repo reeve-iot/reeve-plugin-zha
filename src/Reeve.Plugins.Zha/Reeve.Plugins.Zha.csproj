@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>Reeve.Plugins.Zha</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Reeve.PluginAbstractions" Version="$(ReeveSdkVersion)" />
+    <PackageReference Include="Reeve.PluginAuthoring" Version="$(ReeveSdkVersion)" />
+    <PackageReference Include="Reeve.Adapters.Protocol" Version="$(ReeveSdkVersion)" />
+    <ProjectReference Include="..\Reeve.Adapters.Zha.Contracts\Reeve.Adapters.Zha.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Reeve.Plugins.Zha.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -176,6 +176,7 @@ fn forward(host: &Coordinator, event: HostEvent, events: &UnboundedSender<Event>
             {
                 send(Event::Device {
                     device: device.into(),
+                    interviewed: false,
                 });
             }
         }
@@ -202,6 +203,7 @@ fn forward(host: &Coordinator, event: HostEvent, events: &UnboundedSender<Event>
                 configure(&host, &device).await;
                 let _ = events.send(Event::Device {
                     device: Description::from(&*device),
+                    interviewed: true,
                 });
             });
         }

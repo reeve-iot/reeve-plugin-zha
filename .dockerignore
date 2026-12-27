@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+[Tt]est[Rr]esults/
+.git/
+node_modules/
+.vs/
+.idea/
+target/

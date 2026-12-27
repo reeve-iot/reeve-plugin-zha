@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Reeve.Adapters.Zha.Contracts/Reeve.Adapters.Zha.Contracts.csproj" />
+    <Project Path="src/Reeve.Plugins.Zha/Reeve.Plugins.Zha.csproj" />
+    <Project Path="src/Reeve.Adapters.Zha/Reeve.Adapters.Zha.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Reeve.Adapters.Zha.Tests/Reeve.Adapters.Zha.Tests.csproj" />
+    <Project Path="tests/Reeve.Plugins.Zha.Tests/Reeve.Plugins.Zha.Tests.csproj" />
+  </Folder>
+</Solution>
