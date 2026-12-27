@@ -72,7 +72,7 @@ internal sealed class TraitStore
             File.WriteAllText(written, JsonSerializer.Serialize(_devices, ZhaAdapterJson.Default.DictionaryStringLearnedTraits));
             File.Move(written, _path, overwrite: true);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger.LogError(ex, "{Path} cannot be written; the adapter asks the devices again after a restart", _path);
         }

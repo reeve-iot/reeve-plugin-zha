@@ -80,6 +80,16 @@ public sealed class DeviceTests(ZigbeeSimulation simulation)
     }
 
     [Fact]
+    public async Task A_manufacturers_own_attribute_is_not_taken_for_the_standard_one_with_the_same_number()
+    {
+        await simulation.Coordinator.SetAsync(Devices.Climate, 0x0001, 0x0021, 180);
+        await simulation.Coordinator.AskAsync(new { action = "vendor", ieee = Devices.Climate, cluster = "0001", attribute = "0021", value = 20 });
+        await simulation.Coordinator.SetAsync(Devices.Climate, 0x0402, 0x0000, 333);
+
+        (await simulation.StateAsync<SensorDevice>(Devices.Climate, sensor => sensor.Temperature == 3.33)).BatteryLevel.Should().Be(90);
+    }
+
+    [Fact]
     public async Task A_contact_opens_closes_and_warns_about_its_battery()
     {
         await simulation.DiscoveredAsync<DiscoveredSensorDevice>(Devices.Contact);

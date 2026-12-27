@@ -135,11 +135,14 @@ async fn serve(
     events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
     let mut requests = BufReader::new(tokio::io::stdin()).lines();
+    let mut vendor_frame = false;
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     loop {
         tokio::select! {
             event = received.recv() => match event {
                 Some(HostEvent::AdapterFailed { reason }) => return Err(format!("The coordinator stopped answering: {reason}.")),
+                Some(HostEvent::Frame { frame, .. }) => vendor_frame = is_vendor_specific(&frame),
+                Some(HostEvent::Attributes { .. } | HostEvent::Command { .. }) if vendor_frame => {}
                 Some(event) => forward(host, event, events),
                 None => return Err("The coordinator connection ended.".into()),
             },
@@ -150,6 +153,10 @@ async fn serve(
             _ = terminate.recv() => return Ok(()),
         }
     }
+}
+
+fn is_vendor_specific(frame: &[u8]) -> bool {
+    frame.first().is_some_and(|control| control & 0x04 != 0)
 }
 
 fn forward(host: &Coordinator, event: HostEvent, events: &UnboundedSender<Event>) {

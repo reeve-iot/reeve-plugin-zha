@@ -379,6 +379,10 @@ class Coordinator:
             cluster, attribute = int(request["cluster"], 16), int(request["attribute"], 16)
             device.clusters[cluster][attribute].value = request["value"]
             self.report(device, cluster, attribute)
+        elif action == "vendor":
+            cluster, attribute = int(request["cluster"], 16), int(request["attribute"], 16)
+            item = Attribute(device.clusters[cluster][attribute].kind, request["value"])
+            self.cluster_message(device, cluster, b"\x1c\x5f\x11\x72\x0a" + u16(attribute) + bytes([item.kind]) + item.encoded())
         elif action == "send":
             body = bytes.fromhex(request.get("body", ""))
             first = 0x19 if request.get("server") else 0x11
