@@ -284,7 +284,7 @@ internal sealed class ZigbeeNetwork(
                 Complete(device.Ieee, new CommandOutcome(Device: Build(device)));
             }
             if (interviewed || !description.Sleepy) await ReadStateAsync(device, StateClusters(description));
-            if (!description.Sleepy || (interviewed && TuyaModels.Of(description.Manufacturer) is { Query: true })) await QueryTuyaAsync(device);
+            if (interviewed || !description.Sleepy) await QueryTuyaAsync(device);
         });
     }
 
@@ -351,7 +351,7 @@ internal sealed class ZigbeeNetwork(
 
     private async Task QueryTuyaAsync(Known device)
     {
-        if (TuyaEndpoint(device.Description) is not { } endpoint) return;
+        if (TuyaModels.Of(device.Description.Manufacturer) is not { Query: true } || TuyaEndpoint(device.Description) is not { } endpoint) return;
         var response = await SendTuyaAsync(device, endpoint, TuyaFrames.Query, [], _stopping.Token);
         if (response.Error is { Code: "timeout" or "undelivered" } && !device.Description.Sleepy) SetReachable(device, false);
     }

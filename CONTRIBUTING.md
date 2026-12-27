@@ -82,7 +82,7 @@ those of an existing entry, add the manufacturer name there. Otherwise add an en
 | `type` | A device type of Reeve: `Climate`, `Light`, `Switch`, `Outlet`, `Cover`, `Valve`, `Sensor`, `SmokeCoDetector`, `GasDetector` |
 | `manufacturers` | The manufacturer names, each in one entry only |
 | `clock` | `1970` or `2000`, the year from which the device counts time; without it, its question for the time stays unanswered |
-| `query` | `true` if a battery device reports only after it was asked |
+| `query` | `true` if the device reports only after it was asked |
 
 | Field of a datapoint | Meaning |
 |---|---|

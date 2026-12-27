@@ -97,9 +97,9 @@ property. The first endpoint that has a reading gives it its plain name; on anot
 
 The radio process passes the frames of cluster 0xEF00 on as they are, and the adapter takes them apart. A datapoint is a
 raw reading `<endpoint>/ef00/<number>`; the bytes of a raw datapoint of up to 16 bytes are separate readings
-`<endpoint>/ef00/<number>/<position>`. The adapter asks mains-powered devices for all datapoints when it starts, when they
-join and when they announce themselves, and battery devices when they join, if the table says that they need it. It
-answers their question for the time and for the connection.
+`<endpoint>/ef00/<number>/<position>`. If the table says that a model must be
+asked, the adapter asks for all datapoints when the device joins, and a mains-powered one also when the adapter starts and
+when the device announces itself. The state of any other device shows with its next report. The adapter answers their question for the time and for the connection.
 
 `tuya-models.json` is the only place that knows what a datapoint means. It is embedded in the contracts, which the plugin
 and the adapter share. The device type of the table replaces the classification above, and its readings have the names

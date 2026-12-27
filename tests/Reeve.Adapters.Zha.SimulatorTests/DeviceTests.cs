@@ -59,15 +59,24 @@ public sealed class DeviceTests(ZigbeeSimulation simulation)
     }
 
     [Fact]
-    public async Task A_tuya_switch_tells_its_state_when_asked_and_confirms_a_command_with_its_datapoint()
+    public async Task A_tuya_sensor_that_must_be_asked_tells_its_datapoints_after_it_joined()
+    {
+        await simulation.DiscoveredAsync<DiscoveredSensorDevice>(Devices.TuyaClimate);
+
+        await simulation.StateAsync<SensorDevice>(Devices.TuyaClimate, sensor => sensor is { Temperature: -5.3, Humidity: 61, BatteryLow: false });
+    }
+
+    [Fact]
+    public async Task A_tuya_switch_confirms_a_command_with_its_datapoint()
     {
         await simulation.DiscoveredAsync<DiscoveredSwitchDevice>(Devices.TuyaSwitch);
-        await simulation.StateAsync<SwitchDevice>(Devices.TuyaSwitch, relay => relay.Channels.Select(channel => channel.IsOn).SequenceEqual([false, true, false, false]));
+        await simulation.Coordinator.SetDatapointAsync(Devices.TuyaSwitch, 2, 1);
+        await simulation.StateAsync<SwitchDevice>(Devices.TuyaSwitch, relay => relay.Channels.Any(channel => channel is { Index: 2, IsOn: true }));
 
         await simulation.CommandAsync(Devices.TuyaSwitch, DeviceType.Switch, DeviceCommandValue.Toggle("switch.channels[3].isOn", true));
 
         ((int)(await simulation.Coordinator.DeviceAsync(Devices.TuyaSwitch))["datapoints"]!["3"]!).Should().Be(1);
-        await simulation.StateAsync<SwitchDevice>(Devices.TuyaSwitch, relay => relay.Channels.Select(channel => channel.IsOn).SequenceEqual([false, true, true, false]));
+        await simulation.StateAsync<SwitchDevice>(Devices.TuyaSwitch, relay => relay.Channels.Any(channel => channel is { Index: 3, IsOn: true }));
     }
 
     [Fact]

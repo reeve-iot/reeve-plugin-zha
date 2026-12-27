@@ -278,10 +278,11 @@ public sealed class ZigbeeNetworkTests : IDisposable
     }
 
     [Theory]
-    [InlineData("_TZE200_aqnazj70", false, true)]
+    [InlineData("_TZE200_aqnazj70", false, false)]
+    [InlineData("_TZE284_6ycgarab", false, true)]
     [InlineData("_TZE200_bvu2wnxz", true, false)]
     [InlineData("_TZE200_yjjdcqsq", true, true)]
-    public async Task A_tuya_device_is_asked_for_its_datapoints_unless_it_sleeps_and_needs_no_question(string manufacturer, bool sleepy, bool asked)
+    public async Task A_tuya_device_is_asked_for_its_datapoints_only_if_its_model_needs_the_question(string manufacturer, bool sleepy, bool asked)
     {
         _network.Receive(Tuya(manufacturer, sleepy));
         _network.Receive(TuyaFrame(0x25, "0007"));

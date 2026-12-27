@@ -2,6 +2,7 @@ mod frames;
 mod network;
 mod protocol;
 mod store;
+mod support;
 mod values;
 mod watch;
 
@@ -109,17 +110,9 @@ async fn detect(path: &str) -> Result<NcpKind, String> {
     let found = probe::probe_any(path, BAUD)
         .await
         .map_err(|error| format!("The coordinator at {path} cannot be reached: {error}"))?
-        .ok_or_else(|| format!("No Zigbee coordinator answered on {path}. Supported are Silicon Labs EmberZNet 7.4 or later and Texas Instruments Z-Stack 3, on USB at {BAUD} baud."))?;
-    if found.supported {
-        Ok(found.kind)
-    } else {
-        Err(format!(
-            "The coordinator's firmware is not supported: {} {}, protocol {}. Update it.",
-            found.kind.name(),
-            found.firmware,
-            found.protocol
-        ))
-    }
+        .ok_or_else(|| format!("No Zigbee coordinator answered on {path}. {} On USB they are addressed at {BAUD} baud.", support::SUPPORTED))?;
+    support::check(found.kind, &found.firmware, found.protocol, found.supported)?;
+    Ok(found.kind)
 }
 
 fn describe(error: HostError) -> String {

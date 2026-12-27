@@ -63,8 +63,8 @@ nobody listens.
 
 Many Tuya devices report the model `TS0601` and speak a protocol of their own, in which every function is a numbered
 datapoint. Reeve recognises them by their manufacturer name, such as `_TZE200_bvu2wnxz`, in the list
-of [supported models](../../src/Reeve.Adapters.Zha.Contracts/tuya-models.json). A battery device shows its state when it
-reports next. For a name that is not in the list, the adapter's log lists each datapoint with its number, type and
+of [supported models](../../src/Reeve.Adapters.Zha.Contracts/tuya-models.json). Most of them show their
+state when they report next. For a name that is not in the list, the adapter's log lists each datapoint with its number, type and
 value; [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-tuya-model) describes how to add a model with them.
 
 To pair a device again that Reeve knows already, reset it and use the same action. It keeps its identity.
@@ -105,7 +105,7 @@ If `devices.json` is empty, the adapter refuses to start and says so, instead of
 | Health or message | Cause and remedy |
 |---|---|
 | `No Zigbee coordinator answered` | Wrong port or address, unsupported firmware, or another program uses the port. |
-| `The coordinator's firmware is not supported` | Update the firmware of the coordinator. |
+| `The coordinator's firmware is not supported` | The message names the firmware found and the supported ones. Update the coordinator or use another one. |
 | `The coordinator already runs another Zigbee network` | See [the network key](#the-network-key). |
 | `Neither a serial port nor a network address`, `Both a serial port and a network address` | Fill in exactly one of them. |
 | `The coordinator at … cannot be reached` | The path or address is wrong, or the coordinator has no power. |
