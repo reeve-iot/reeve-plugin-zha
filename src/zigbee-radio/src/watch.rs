@@ -7,11 +7,19 @@ use tokio::time::{sleep, timeout};
 const INTERVAL: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(20);
 
-pub fn interval() -> Duration {
-    std::env::var("ZIGBEE_WATCH_SECONDS")
-        .ok()
-        .and_then(|seconds| seconds.parse().ok())
-        .map_or(INTERVAL, Duration::from_secs)
+const VARIABLE: &str = "ZIGBEE_WATCH_SECONDS";
+
+pub fn interval() -> Result<Duration, String> {
+    std::env::var(VARIABLE).map_or(Ok(INTERVAL), |seconds| parsed(&seconds))
+}
+
+fn parsed(seconds: &str) -> Result<Duration, String> {
+    match seconds.parse() {
+        Ok(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds)),
+        _ => Err(format!(
+            "{VARIABLE} must be a whole number of seconds above zero."
+        )),
+    }
 }
 
 pub async fn until_silent<F, E>(interval: Duration, mut ask: impl FnMut() -> F) -> String
@@ -34,6 +42,14 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::future::pending;
+
+    #[test]
+    fn a_watch_without_a_pause_is_refused() {
+        assert_eq!(parsed("5"), Ok(Duration::from_secs(5)));
+        for refused in ["0", "-1", "", "a minute"] {
+            assert!(parsed(refused).is_err());
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_coordinator_that_falls_silent_is_noticed() {

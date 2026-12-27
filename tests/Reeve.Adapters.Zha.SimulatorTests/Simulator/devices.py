@@ -358,4 +358,8 @@ class Network:
             device.refuse = request["value"]
         elif action == "leave":
             self.leave(device)
+        elif action == "return":
+            self.leave(device)
+            device.joined = True
+            self.arrived(device, rejoin=True)
         return {"ok": True}

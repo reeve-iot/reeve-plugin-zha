@@ -50,7 +50,11 @@ public sealed partial class ZhaPlugin : IAdapterObservationConsumer, IAdapterObs
         foreach (var missing in MissingFrom(message)) missing.Online = false;
         foreach (var tracked in PartsOf(message))
         {
-            if (ReadFlag(message, ZhaTelemetryKeys.Removed) is not null) _devices.TryRemove(tracked.Profile.Description.SourceId, out _);
+            if (ReadFlag(message, ZhaTelemetryKeys.Removed) is { } requested)
+            {
+                tracked.Online = false;
+                if (requested) _devices.TryRemove(tracked.Profile.Description.SourceId, out _);
+            }
             if (ReadFlag(message, ZhaTelemetryKeys.Reachable) is { } reachable) tracked.Online = reachable;
             if (ReadReadings(message) is not { } readings) continue;
             tracked.Readings = readings;

@@ -129,7 +129,7 @@ public sealed class PluginTests : IAsyncDisposable
 
         _services.DeviceEventSink.Removed.Should().HaveCount(requested ? 1 : 0);
         _services.DeviceEventSink.AvailabilityChanges.Should().HaveCount(requested ? 0 : 1);
-        await FluentActions.Awaiting(SwitchOnAsync).Should().ThrowAsync<KeyNotFoundException>();
+        _plugin.KnownDevices.Should().HaveCount(requested ? 0 : 1, "a device of a former network can still be chosen for removal");
     }
 
     [Fact]

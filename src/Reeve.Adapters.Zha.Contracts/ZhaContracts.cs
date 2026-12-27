@@ -131,6 +131,8 @@ public static class ZhaCoordinatorProblems
     public const string ForeignNetwork = "foreign_network";
 
     public const string FrameCounter = "frame_counter";
+
+    public const string ChangedKey = "changed_key";
 }
 
 public static class ZhaPairingPhases

@@ -111,6 +111,7 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
     let key = std::env::var("ZIGBEE_NETWORK_KEY").map_err(|_| "No network key is configured.")?;
     let settings = network::settings(&key, channel)?;
     let identity = settings.extended_pan_id.to_string();
+    let watch_interval = watch::interval()?;
     let mut store = Store::open(Path::new(directory), &identity)?;
 
     let kind;
@@ -118,9 +119,8 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
     if new_network {
         store.check_replacement()?;
         kind = detect(path).await?;
-        match start(path, kind, &settings, &store, false).await {
-            Ok(running) => stop(&running.host).await,
-            Err(Problem::NetworkLost { .. }) => {}
+        match visit(path, kind, &settings, &store, false).await {
+            Ok(_) | Err(Problem::NetworkLost { .. }) => {}
             Err(problem) => return Err(problem),
         }
         store.replace()?;
@@ -138,7 +138,7 @@ async fn run(events: &UnboundedSender<Event>) -> Result<(), Problem> {
         tracing::error!(%error, "recording that the network was formed");
     }
     let host = running.host.clone();
-    let result = serve(running, &mut store, events)
+    let result = serve(running, watch_interval, &mut store, events)
         .await
         .map_err(Problem::from);
     stop(&host).await;
@@ -158,20 +158,34 @@ struct Running {
     formed: bool,
 }
 
-async fn form_before_devices_listen(
+async fn visit(
     path: &str,
     kind: NcpKind,
     settings: &NetworkSettings,
-) -> Result<bool, Problem> {
-    let (io, _) = Guarded::new(open(path).await?, kind, true);
+    store: &Store,
+    may_form: bool,
+) -> Result<StartOutcome, Problem> {
+    let (io, stopped) = Guarded::new(open(path).await?, kind, may_form);
     let (adapter, _events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
     let mode = StartMode::Normal {
         settings: settings.clone(),
         replace_other: false,
     };
     match adapter.start(mode).await {
-        Ok((outcome, _)) => Ok(outcome == StartOutcome::Formed),
-        Err(HostError::NetworkMismatch { .. }) => Ok(false),
+        Ok((outcome, _)) => Ok(outcome),
+        Err(_) if stopped.load(Ordering::SeqCst) => Err(Problem::NetworkLost {
+            known_devices: store.known_devices(),
+        }),
+        Err(HostError::NetworkMismatch { found }) => {
+            let network = adapter.network_info().await.map_err(describe)?;
+            if network.extended_pan_id != settings.extended_pan_id {
+                Err(Problem::ForeignNetwork { found })
+            } else if network.pan_id == settings.pan_id {
+                Err(Problem::ChangedKey)
+            } else {
+                Ok(StartOutcome::Resumed)
+            }
+        }
         Err(error) => Err(describe(error).into()),
     }
 }
@@ -188,7 +202,7 @@ async fn start(
     let mut other_pan_id = false;
     let formed = may_form
         && kind == NcpKind::Ezsp
-        && form_before_devices_listen(path, kind, &settings).await?;
+        && visit(path, kind, &settings, store, true).await? == StartOutcome::Formed;
     if formed {
         may_form = false;
     }
@@ -278,8 +292,29 @@ fn describe(error: HostError) -> String {
     format!("The coordinator did not start: {error}.")
 }
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn count(host: Host<Coordinator>, counted: UnboundedSender<u32>) {
+    let mut hourly = tokio::time::interval(COUNTER_INTERVAL);
+    loop {
+        hourly.tick().await;
+        if let Some(counter) = host.adapter().frame_counter().await {
+            if counted.send(counter).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 async fn serve(
     running: Running,
+    watch_interval: Duration,
     store: &mut Store,
     events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
@@ -292,17 +327,22 @@ async fn serve(
     let host = &host;
     let asked = Arc::<Requests>::default();
     let mut requests = BufReader::new(tokio::io::stdin()).lines();
-    let mut count = tokio::time::interval(COUNTER_INTERVAL);
+    let (counted, mut counters) = tokio::sync::mpsc::unbounded_channel();
+    let _counting = AbortOnDrop(tokio::spawn(count(host.clone(), counted)));
     let mut behind = false;
     let mut vendor_frame = false;
-    let silence = watch::until_silent(watch::interval(), || async {
+    let silence = watch::until_silent(watch_interval, || async {
         host.adapter().network_info().await.map(|_| ())
     });
     tokio::pin!(silence);
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     loop {
         tokio::select! {
-            event = received.recv() => match event {
+            event = received.recv() => {
+                while let Ok(ieee) = left.try_recv() {
+                    let _ = events.send(Event::Left { ieee: ieee.to_string() });
+                }
+                match event {
                 Some(HostEvent::AdapterFailed { reason }) => return Err(format!("The coordinator stopped answering: {reason}.")),
                 Some(HostEvent::Frame { ieee, link, frame }) => {
                     asked.receive(ieee, &link, &frame);
@@ -322,6 +362,7 @@ async fn serve(
                 Some(HostEvent::Attributes { .. } | HostEvent::Command { .. }) if vendor_frame => {}
                 Some(event) => forward(host, formed, event, events),
                 None => return Err("The coordinator connection ended.".into()),
+                }
             },
             line = requests.next_line() => match line {
                 Ok(Some(line)) => accept(host, &asked, &line, events),
@@ -330,16 +371,14 @@ async fn serve(
             Some(ieee) = left.recv() => {
                 let _ = events.send(Event::Left { ieee: ieee.to_string() });
             }
-            _ = count.tick() => {
-                if let Some(counter) = host.adapter().frame_counter().await {
-                    let lags = store.is_behind(counter);
-                    if lags != behind {
-                        behind = lags;
-                        let _ = events.send(if lags { FRAME_COUNTER_BEHIND } else { NO_NOTICE });
-                    }
-                    if let Err(error) = store.counted(counter) {
-                        tracing::warn!(%error, "recording the frame counter");
-                    }
+            Some(counter) = counters.recv() => {
+                let lags = store.is_behind(counter);
+                if lags != behind {
+                    behind = lags;
+                    let _ = events.send(if lags { FRAME_COUNTER_BEHIND } else { NO_NOTICE });
+                }
+                if let Err(error) = store.counted(counter) {
+                    tracing::warn!(%error, "recording the frame counter");
                 }
             },
             reason = &mut silence => return Err(format!("The coordinator stopped answering: {reason}.")),

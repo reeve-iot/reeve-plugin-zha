@@ -58,6 +58,8 @@ have the former coordinator with its memory, connect it again. Otherwise start a
    refused, because reusing it with a new network would weaken its encryption.
 2. Choose **Start a new Zigbee network** and confirm it.
 3. Reset each device and pair it again. It keeps its identity in Reeve.
+4. Remove the devices you do not pair again with **Remove a Zigbee device**, and choose to remove them even if they do
+   not answer.
 
 If the volume `data` is lost together with the coordinator's memory, the adapter cannot know that the key was used. Enter
 a new key in that case too.
@@ -128,6 +130,7 @@ instead of forgetting every device. To repair the list, copy `devices.previous.j
 | `The coordinator reports no network` | See [a lost or replaced coordinator](#a-lost-or-replaced-coordinator). |
 | `The adapter's stored data cannot be used` | The message names the file. See [data and backup](#data-and-backup). |
 | `The coordinator's frame counter is lower than before` | An old backup was restored to the coordinator. Devices ignore it until the counter has passed its former value. If they do not come back, [start a new network](#a-lost-or-replaced-coordinator). |
+| `The coordinator runs the network of this plugin with another network key` | Another program changed the key. Erase the network with the coordinator's own tool, then [start a new network](#a-lost-or-replaced-coordinator). |
 | `The network key is not the one of the network` | Enter the former key, or start a new network as described there. |
 | `Neither a serial port nor a network address`, `Both a serial port and a network address` | Fill in exactly one of them. |
 | `The coordinator at … cannot be reached` | The path or address is wrong, or the coordinator has no power. |

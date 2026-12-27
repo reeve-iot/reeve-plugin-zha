@@ -218,9 +218,14 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     private async Task ForgetAsync(string sourceId, bool requested, CancellationToken cancellationToken)
     {
-        _devices.TryRemove(sourceId, out _);
-        if (requested) await _host.DeviceEvents.DeviceRemovedAsync(sourceId, cancellationToken);
-        else await _host.DeviceEvents.DeviceAvailabilityChangedAsync(sourceId, false, cancellationToken);
+        if (requested)
+        {
+            _devices.TryRemove(sourceId, out _);
+            await _host.DeviceEvents.DeviceRemovedAsync(sourceId, cancellationToken);
+            return;
+        }
+        if (_devices.TryGetValue(sourceId, out var tracked)) tracked.Online = false;
+        await _host.DeviceEvents.DeviceAvailabilityChangedAsync(sourceId, false, cancellationToken);
     }
 
     private async Task ReportCoordinatorAsync(CoordinatorReport report, CancellationToken cancellationToken)
@@ -245,6 +250,7 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
         ZhaCoordinatorProblems.NetworkLost => "Connect the former coordinator, or enter a new network key and run the action \"Start a new Zigbee network\".",
         ZhaCoordinatorProblems.NetworkKey => "Enter the former network key in the parameters of the Zigbee adapter. For a new network, enter a new one and run the action \"Start a new Zigbee network\".",
         ZhaCoordinatorProblems.FrameCounter => "Wait until the counter has passed its former value, or start a new Zigbee network with a new network key.",
+        ZhaCoordinatorProblems.ChangedKey => "Erase the network with the coordinator's own tool, enter a new network key and run the action \"Start a new Zigbee network\".",
         ZhaCoordinatorProblems.ForeignNetwork => "Enter the key of the network the coordinator runs, or connect another coordinator.",
         _ => "Restore the volume of the Zigbee adapter from a copy.",
     };

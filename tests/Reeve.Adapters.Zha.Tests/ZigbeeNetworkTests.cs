@@ -322,6 +322,37 @@ public sealed class ZigbeeNetworkTests : IDisposable
     }
 
     [Fact]
+    public async Task On_a_coordinator_that_cannot_tell_rejoins_a_device_that_was_gone_ends_the_pairing_at_once()
+    {
+        _network.Receive(Device(Lamp, sleepy: false, interviewed: false, ZhaClusters.OnOff));
+        _network.Receive(new RadioLeft(Lamp));
+        await _network.ControlAsync(new ZhaControl(ZhaControlActions.StartPairing, "flow", 60), CancellationToken.None);
+        _network.Receive(new RadioPermit(60));
+
+        _network.Receive(new RadioJoined(Lamp, null));
+        _network.Receive(Device(Lamp, sleepy: false, interviewed: true, ZhaClusters.OnOff));
+        await _network.BackgroundWorkAsync();
+
+        _network.Pairing.StatusFor("flow")!.Phase.Should().Be(ZhaPairingPhases.Paired);
+    }
+
+    [Fact]
+    public async Task A_device_of_a_former_network_can_be_removed_by_force_once_every_known_device_has_been_read()
+    {
+        var plain = new ZhaControl(ZhaControlActions.Remove, Ieee: Lamp);
+        var forced = plain with { Force = true };
+        _network.Receive(new RadioStarted("c", "ezsp", "8", 15, false, Devices: 1));
+
+        (await _network.ControlAsync(forced, CancellationToken.None)).ErrorCode.Should().Be(ZhaErrorCodes.CoordinatorUnavailable, "the lamp may be the one not read yet");
+        _network.Receive(Device(Meter, sleepy: true, interviewed: false, ZhaClusters.Metering));
+        (await _network.ControlAsync(plain, CancellationToken.None)).ErrorCode.Should().Be(ZhaErrorCodes.UnknownDevice);
+        _published.Flag(Lamp, ZhaTelemetryKeys.Removed).Should().BeNull();
+
+        (await _network.ControlAsync(forced, CancellationToken.None)).ErrorCode.Should().BeNull();
+        _published.Flag(Lamp, ZhaTelemetryKeys.Removed).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_removed_device_leaves_no_traits_behind()
     {
         _radio.Answers[(Meter, ZhaClusters.Metering)] = new Dictionary<int, double?> { [0x0301] = 1, [0x0302] = 3600 };

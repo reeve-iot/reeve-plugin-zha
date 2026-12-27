@@ -26,10 +26,14 @@ internal sealed class RadioLink(
     internal static readonly TimeSpan InitialPause = TimeSpan.FromSeconds(1);
     internal static readonly TimeSpan LongestPause = TimeSpan.FromSeconds(60);
 
+    private const string AlreadyRunning = "The Zigbee network is running or starting. A new one can only be started when the coordinator holds none.";
+    private const string Stopping = "The adapter is stopping.";
+
     private readonly ConcurrentDictionary<long, TaskCompletionSource<RadioResponse>> _pending = new();
     private readonly SemaphoreSlim _writing = new(1, 1);
     private readonly Lock _gate = new();
     private TaskCompletionSource<string?>? _newNetwork;
+    private TaskCompletionSource<string?>? _ordered;
     private CancellationTokenSource? _pause;
     private IRadioProcess? _process;
     private volatile RadioStatus? _status;
@@ -58,7 +62,8 @@ internal sealed class RadioLink(
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
-                newNetwork?.TrySetResult("The adapter is stopping.");
+                AnswerOrdered(Stopping);
+                AnswerWaiting(Stopping);
                 return;
             }
             catch (Exception ex)
@@ -66,7 +71,7 @@ internal sealed class RadioLink(
                 logger.LogError(ex, "The Zigbee radio process failed");
                 failure = new RadioFailed(ex.Message);
             }
-            newNetwork?.TrySetResult(failure.Message);
+            AnswerOrdered(failure.Message);
             SetStatus(new RadioStatus(false, failure.Message, failure.Code), statusChanged);
 
             if (time.GetElapsedTime(startedAt) > LongestPause) pause = InitialPause;
@@ -79,23 +84,41 @@ internal sealed class RadioLink(
     public async Task<string?> StartNewNetworkAsync(CancellationToken cancellationToken)
     {
         if (options.ConfigurationError is { } error) return error;
-        if (Status is not { Ready: false }) return "The Zigbee network is running or starting. A new one can only be started when the coordinator holds none.";
         TaskCompletionSource<string?> request;
         lock (_gate)
         {
-            request = _newNetwork ??= new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (Status is not { Ready: false }) return AlreadyRunning;
+            request = _ordered ?? (_newNetwork ??= new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously));
             _pause?.Cancel();
         }
         return await request.Task.WaitAsync(cancellationToken);
     }
 
-    private TaskCompletionSource<string?>? TakeNewNetworkRequest()
+    private bool TakeNewNetworkRequest()
     {
         lock (_gate)
         {
-            var request = _newNetwork;
+            _ordered = _newNetwork;
             _newNetwork = null;
-            return request;
+            return _ordered is not null;
+        }
+    }
+
+    private void AnswerOrdered(string? outcome)
+    {
+        lock (_gate)
+        {
+            _ordered?.TrySetResult(outcome);
+            _ordered = null;
+        }
+    }
+
+    private void AnswerWaiting(string outcome)
+    {
+        lock (_gate)
+        {
+            _newNetwork?.TrySetResult(outcome);
+            _newNetwork = null;
         }
     }
 
@@ -111,9 +134,9 @@ internal sealed class RadioLink(
         lock (_gate) _pause = null;
     }
 
-    private async Task<RadioFailed> RunOnceAsync(TaskCompletionSource<string?>? newNetwork, Action<RadioEvent> received, Action statusChanged, CancellationToken stopping)
+    private async Task<RadioFailed> RunOnceAsync(bool newNetwork, Action<RadioEvent> received, Action statusChanged, CancellationToken stopping)
     {
-        await using var process = processes.Start(newNetwork is not null);
+        await using var process = processes.Start(newNetwork);
         using var starting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         using var startDeadline = time.CreateTimer(_ => starting.Cancel(), null, StartTimeout, Timeout.InfiniteTimeSpan);
         var waiting = starting.Token;
@@ -150,7 +173,11 @@ internal sealed class RadioLink(
                         continue;
                     }
                     received(message);
-                    if (message is RadioStarted) newNetwork?.TrySetResult(null);
+                    if (message is RadioStarted)
+                    {
+                        AnswerOrdered(null);
+                        AnswerWaiting(AlreadyRunning);
+                    }
                 }
             }
         }

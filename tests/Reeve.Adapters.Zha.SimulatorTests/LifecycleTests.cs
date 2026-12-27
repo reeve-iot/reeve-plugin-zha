@@ -1,3 +1,4 @@
+using System.Text;
 using AwesomeAssertions;
 using Reeve.Contracts.Devices.Canonical;
 using Reeve.PluginAbstractions;
@@ -164,6 +165,16 @@ public sealed class ReplyTests : OwnSimulation
     }
 
     [Fact]
+    public async Task A_device_that_leaves_and_returns_at_once_is_available()
+    {
+        for (var times = 1; times <= 10; times++)
+        {
+            await Simulation.Coordinator.LeaveAndReturnAsync(Devices.Climate);
+            await Simulation.ReturnedAsync(Devices.Climate, times);
+        }
+    }
+
+    [Fact]
     public async Task A_device_is_reached_at_its_new_address_after_it_came_back()
     {
         await Simulation.Coordinator.RejoinAsync(Devices.Plug);
@@ -237,13 +248,13 @@ public sealed class CoordinatorTests : OwnSimulation
 
         string.Join('\n', Simulation.AdapterOutput).Should().NotContainEquivalentOf(Simulation.NetworkKey);
         string.Join('\n', Simulation.Host.Frames.Frames.Select(frame => frame.Envelope.Payload.ToString())).Should().NotContainEquivalentOf(Simulation.NetworkKey);
-        var files = Simulation.AdapterData.GetFiles("*", SearchOption.AllDirectories);
+        var files = await Simulation.AdapterFilesAsync();
         files.Should().NotBeEmpty();
         var raw = Convert.FromHexString(Simulation.NetworkKey);
         foreach (var file in files)
         {
-            (await File.ReadAllTextAsync(file.FullName)).Should().NotContainEquivalentOf(Simulation.NetworkKey);
-            (await File.ReadAllBytesAsync(file.FullName)).AsSpan().IndexOf(raw).Should().Be(-1);
+            Encoding.UTF8.GetString(file).Should().NotContainEquivalentOf(Simulation.NetworkKey);
+            file.AsSpan().IndexOf(raw).Should().Be(-1);
         }
     }
 }
@@ -391,6 +402,18 @@ public sealed class PairingTests : OwnSimulation
         });
 
         result.Should().BeOfType<ConfigFlowResult.Finish>().Which.FinalConfig["Ieee"].Should().Be(Devices.Latecomer);
+    }
+
+    [Fact]
+    public async Task A_known_device_that_had_left_ends_its_pairing_at_once()
+    {
+        await Simulation.Coordinator.LeaveAsync(Devices.Plug);
+        await Simulation.AvailabilityAsync(Devices.Plug, online: false);
+
+        var result = await Simulation.PairAsync("again");
+
+        result.Should().BeOfType<ConfigFlowResult.Finish>().Which.FinalConfig["Ieee"].Should().Be(Devices.Plug);
+        (await Simulation.Coordinator.IsOpenAsync()).Should().BeFalse();
     }
 
     [Fact]

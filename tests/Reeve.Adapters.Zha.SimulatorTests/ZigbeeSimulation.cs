@@ -52,7 +52,7 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
 
     public IReadOnlyList<string> AdapterOutput => _adapter!.Output;
 
-    public DirectoryInfo AdapterData => _adapter!.Data;
+    public Task<IReadOnlyList<byte[]>> AdapterFilesAsync() => _adapter!.FilesAsync();
 
     public RecordingDeviceEventSink Sink => Host.Services.DeviceEventSink;
 
@@ -137,6 +137,12 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
     public Task AvailabilityAsync(string ieee, bool online) =>
         UntilAsync(() => Sink.AvailabilityChanges.LastOrDefault(change => change.DeviceSourceId == SourceId(ieee)) is { } change && change.Online == online ? change : null,
             $"{ieee} to be {(online ? "online" : "offline")}");
+
+    public Task ReturnedAsync(string ieee, int times) => UntilAsync(() =>
+    {
+        var changes = Sink.AvailabilityChanges.Where(change => change.DeviceSourceId == SourceId(ieee)).ToList();
+        return changes.Count(change => !change.Online) == times && changes[^1].Online ? changes : null;
+    }, $"{ieee} to return for the {times}. time");
 
     public Task<PluginHealthReport> HealthAsync(PluginHealthStatus status, string containing = "") =>
         UntilAsync(() => Host.Plugin.GetHealth() is { } health && health.Status == status && health.Message!.Contains(containing, StringComparison.Ordinal) ? health : null,

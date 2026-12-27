@@ -7,6 +7,7 @@ internal sealed class AdapterProcess : IAsyncDisposable
 
     private readonly Func<ChildProcess> _start;
     private readonly string? _container;
+    private readonly DirectoryInfo _data;
     private readonly Dictionary<string, string> _environment;
     private ChildProcess _process;
 
@@ -15,11 +16,9 @@ internal sealed class AdapterProcess : IAsyncDisposable
         _environment = environment;
         _start = start;
         _container = container;
-        Data = data;
+        _data = data;
         _process = start();
     }
-
-    public DirectoryInfo Data { get; }
 
     public IReadOnlyList<string> Output => _process.Output;
 
@@ -54,6 +53,16 @@ internal sealed class AdapterProcess : IAsyncDisposable
         return new AdapterProcess(() => ChildProcess.Start("dotnet", [BuildOutput.AdapterAssembly], environment, _ => changed()), null, data, environment);
     }
 
+    public async Task<IReadOnlyList<byte[]>> FilesAsync()
+    {
+        if (_container is null) return [.. _data.GetFiles("*", SearchOption.AllDirectories).Select(file => File.ReadAllBytes(file.FullName))];
+        await using var reading = ChildProcess.Start("docker",
+            ["exec", "--user", "0", _container, "sh", "-c", "for file in $(find /var/lib/zha -type f); do base64 -w 0 $file; echo; done"],
+            new Dictionary<string, string>(), _ => { });
+        await reading.WaitForExitAsync();
+        return [.. reading.Output.Select(Convert.FromBase64String)];
+    }
+
     public Task RestartAsync(string networkKey)
     {
         _environment[NetworkKeyVariable] = networkKey;
@@ -79,6 +88,6 @@ internal sealed class AdapterProcess : IAsyncDisposable
             await removal.WaitForExitAsync();
         }
         await _process.DisposeAsync();
-        if (_container is null) Data.Delete(recursive: true);
+        if (_container is null) _data.Delete(recursive: true);
     }
 }

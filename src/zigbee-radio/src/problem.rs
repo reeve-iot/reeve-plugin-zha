@@ -17,7 +17,8 @@ impl Problem {
             Problem::Other(_) => None,
             Problem::Storage(_) => Some("storage"),
             Problem::NetworkLost { .. } => Some("network_lost"),
-            Problem::OtherKey | Problem::RetiredKey | Problem::ChangedKey => Some("network_key"),
+            Problem::OtherKey | Problem::RetiredKey => Some("network_key"),
+            Problem::ChangedKey => Some("changed_key"),
             Problem::ForeignNetwork { .. } => Some("foreign_network"),
         }
     }
@@ -55,7 +56,7 @@ impl Display for Problem {
                 "The coordinator already runs another Zigbee network ({found}). It is left as it is. Enter the key of that network if this plugin formed it, or connect another coordinator."
             ),
             Problem::ChangedKey => text.write_str(
-                "The coordinator runs the network of this plugin with another network key. It is left as it is. Enter the key the coordinator uses.",
+                "The coordinator runs the network of this plugin with another network key. It is left as it is. Erase it with the coordinator's own tool, enter a new network key and choose \"Start a new Zigbee network\"; every device must then be paired again.",
             ),
         }
     }

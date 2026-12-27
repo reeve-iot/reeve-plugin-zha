@@ -153,6 +153,53 @@ public sealed class RadioLinkTests : IAsyncLifetime
         (await _link.StartNewNetworkAsync(CancellationToken.None)).Should().Contain("running", "a network that runs is not given up");
     }
 
+    private async Task LoseNetworkAsync()
+    {
+        Run();
+        var lost = await ProcessAsync(1);
+        lost.Say("""{"event":"failed","message":"It is gone.","code":"network_lost"}""");
+        lost.End();
+        await _changed.UntilAsync(() => _time.Timers == TimersPerStart, "the pause");
+    }
+
+    private async Task NextStartIsOrdinaryAsync(int number)
+    {
+        _processes.Started[number - 2].End();
+        await _changed.UntilAsync(() => _time.Timers == TimersPerStart * (number - 1), "the pause");
+        _time.Advance(RadioLink.LongestPause);
+        await ProcessAsync(number);
+        _processes.NewNetworks.Last().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_second_confirmation_shares_the_answer_of_the_first_and_orders_nothing_more()
+    {
+        await LoseNetworkAsync();
+        var first = _link.StartNewNetworkAsync(CancellationToken.None);
+        var ordered = await ProcessAsync(2);
+
+        var second = _link.StartNewNetworkAsync(CancellationToken.None);
+        ordered.Say(Started);
+
+        (await first).Should().BeNull();
+        (await second).Should().BeNull();
+        await NextStartIsOrdinaryAsync(3);
+    }
+
+    [Fact]
+    public async Task A_confirmation_during_an_ordinary_start_is_answered_when_the_network_comes_up()
+    {
+        await LoseNetworkAsync();
+        _time.Advance(RadioLink.InitialPause);
+        var ordinary = await ProcessAsync(2);
+
+        var late = _link.StartNewNetworkAsync(CancellationToken.None);
+        ordinary.Say(Started);
+
+        (await late).Should().Contain("running");
+        await NextStartIsOrdinaryAsync(3);
+    }
+
     [Fact]
     public async Task A_line_that_cannot_be_read_does_not_stop_the_radio()
     {

@@ -91,9 +91,10 @@ internal sealed class ZigbeeNetwork(
                 break;
             case RadioJoined joined:
                 var returned = _devices.TryGetValue(joined.Ieee, out var known);
+                var wasGone = known?.Reachable == false;
                 if (known is not null) MarkHeard(known);
                 if (joined.Rejoin == true) break;
-                if ((returned && joined.Rejoin is null ? Pairing.Returned(joined.Ieee) : Pairing.Joined(joined.Ieee)) && known is not null)
+                if ((returned && !wasGone && joined.Rejoin is null ? Pairing.Returned(joined.Ieee) : Pairing.Joined(joined.Ieee)) && known is not null)
                 {
                     RunInBackground(known, () => radio.RequestAsync(new RadioRequest(0, "interview", known.Ieee), _stopping.Token));
                 }
@@ -262,7 +263,17 @@ internal sealed class ZigbeeNetwork(
 
     private async Task<CommandOutcome> RemoveAsync(string ieee, bool force, CancellationToken cancellationToken)
     {
-        if (!_devices.ContainsKey(ieee)) return UnknownDevice(ieee);
+        if (!_devices.ContainsKey(ieee))
+        {
+            if (!force) return UnknownDevice(ieee);
+            if (radio.Status is not { Ready: true } || _devices.Count < _expected)
+            {
+                return new CommandOutcome(ZhaErrorCodes.CoordinatorUnavailable, "The Zigbee coordinator is not ready. Try again when it is.");
+            }
+            traits.Forget(ieee);
+            Publisher?.Publish(Message(ieee, ZhaTelemetryKeys.Removed, true));
+            return CommandOutcome.Done;
+        }
         _removing[ieee] = 0;
         try
         {

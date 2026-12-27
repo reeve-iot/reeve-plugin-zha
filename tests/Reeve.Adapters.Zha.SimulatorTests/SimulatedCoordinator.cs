@@ -89,6 +89,8 @@ public sealed class SimulatedCoordinator : IAsyncDisposable
 
     public Task RejoinAsync(string ieee) => AskAsync(new { action = "rejoin", ieee });
 
+    public Task LeaveAndReturnAsync(string ieee) => AskAsync(new { action = "return", ieee });
+
     public Task LeaveAsync(string ieee) => AskAsync(new { action = "leave", ieee });
 
     public Task CollideAsync(string ieee, bool value) => AskAsync(new { action = "collide", ieee, value });

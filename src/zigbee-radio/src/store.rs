@@ -13,6 +13,7 @@ const NETWORK: &str = "network.json";
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum State {
+    Replacing,
     Forming,
     Formed,
 }
@@ -36,7 +37,14 @@ pub struct Store {
 
 impl Store {
     pub fn open(directory: &Path, identity: &str) -> Result<Store, Problem> {
+        remove_unfinished_writes(directory);
         let network = read_network(&directory.join(NETWORK))?;
+        if network
+            .as_ref()
+            .is_some_and(|network| network.state == State::Replacing)
+        {
+            forget_devices(directory)?;
+        }
         let known_devices = check_devices(directory)?;
         Ok(Store {
             directory: directory.into(),
@@ -58,7 +66,7 @@ impl Store {
         match &self.network {
             None => Ok(self.known_devices == 0),
             Some(network) if network.retired.contains(&self.identity) => Err(Problem::RetiredKey),
-            Some(network) if network.state == State::Forming && self.known_devices == 0 => Ok(true),
+            Some(network) if network.state != State::Formed && self.known_devices == 0 => Ok(true),
             Some(network) if network.extended_pan_id == self.identity => Ok(false),
             Some(_) => Err(Problem::OtherKey),
         }
@@ -110,18 +118,10 @@ impl Store {
         if let Some(network) = &self.network {
             retired.push(network.extended_pan_id.clone());
         }
-        for name in [DEVICES, PREVIOUS] {
-            match std::fs::remove_file(self.directory.join(name)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => {
-                    return Err(Problem::Storage(format!(
-                        "{name} cannot be removed: {error}"
-                    )))
-                }
-                _ => {}
-            }
-        }
+        self.write(State::Replacing, retired, 0)?;
+        forget_devices(&self.directory)?;
         self.known_devices = 0;
-        self.write(State::Forming, retired, 0)
+        self.write(State::Forming, self.retired(), 0)
     }
 
     fn retired(&self) -> Vec<String> {
@@ -152,6 +152,40 @@ impl Store {
             self.network = Some(network);
         }
         Ok(())
+    }
+}
+
+fn forget_devices(directory: &Path) -> Result<(), Problem> {
+    for name in [DEVICES, PREVIOUS] {
+        match std::fs::remove_file(directory.join(name)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(Problem::Storage(format!(
+                    "{name} cannot be removed: {error}"
+                )))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn remove_unfinished_writes(directory: &Path) {
+    let unfinished = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.ends_with(".tmp")
+                && [DEVICES, PREVIOUS, NETWORK]
+                    .iter()
+                    .any(|file| name.starts_with(&format!(".{file}.")))
+        });
+    for entry in unfinished {
+        if let Err(error) = std::fs::remove_file(entry.path()) {
+            tracing::warn!(%error, "an unfinished file cannot be removed");
+        }
     }
 }
 
@@ -305,6 +339,44 @@ mod tests {
         assert_eq!(folder.open("a").highest_frame_counter(), 500);
         folder.open("b").replace().unwrap();
         assert_eq!(folder.open("b").highest_frame_counter(), 0);
+    }
+
+    #[test]
+    fn a_replacement_that_was_cut_off_is_completed_at_the_next_start() {
+        let folder = Folder::new("cut-off");
+        folder.open("a").finish().unwrap();
+        folder.put(DEVICES, ONE_DEVICE);
+        folder
+            .open("b")
+            .write(State::Replacing, vec!["a".into()], 0)
+            .unwrap();
+        let mut second = folder.open("b");
+        assert_eq!(second.known_devices(), 0);
+        assert!(matches!(second.may_form(), Ok(true)));
+        second.begin().unwrap();
+        folder.put(DEVICES, ONE_DEVICE);
+        assert_eq!(folder.open("b").known_devices(), 1);
+        assert!(matches!(
+            folder.open("a").may_form(),
+            Err(Problem::RetiredKey)
+        ));
+    }
+
+    #[test]
+    fn unfinished_writes_are_removed_and_nothing_else() {
+        let folder = Folder::new("unfinished");
+        folder.put(DEVICES, ONE_DEVICE);
+        folder.put(".devices.json.12.3.tmp", "{");
+        folder.put(".network.json.12.4.tmp", "{");
+        folder.put("traits.json", "{}");
+        folder.put("own.tmp", "");
+        folder.open("a");
+        let mut left: Vec<_> = std::fs::read_dir(&folder.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, [DEVICES, PREVIOUS, "own.tmp", "traits.json"]);
     }
 
     #[test]

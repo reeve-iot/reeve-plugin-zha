@@ -134,11 +134,8 @@ jobs:
             | tr -d '\n' > dist/image-index.json
           echo "sha256:$(sha256sum dist/image-index.json | cut -d' ' -f1)" > dist/image-digest.txt
           jq . dist/image-index.json
-      - name: Build the plugin before the signing key is on disk
-        run: |
-          set -euo pipefail
-          dotnet build src/Reeve.Plugins.Zha/Reeve.Plugins.Zha.csproj -c Release
-          dotnet tool install Reeve.PluginDev --version "$PLUGINDEV_VERSION" --tool-path "$RUNNER_TEMP/tools"
+      - name: Install the packaging tool
+        run: dotnet tool install Reeve.PluginDev --version "$PLUGINDEV_VERSION" --tool-path "$RUNNER_TEMP/tools"
       - name: Pack and sign the plugin
         env:
           SIGNING_KEY: ${{ secrets.REEVE_PLUGIN_SIGNING_KEY }}
