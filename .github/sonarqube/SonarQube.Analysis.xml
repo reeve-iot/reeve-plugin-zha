@@ -2,7 +2,7 @@
 <SonarQubeAnalysisProperties xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.sonarsource.com/msbuild/integration/2015/1">
   <Property Name="sonar.coverage.exclusions">tests/**</Property>
   <Property Name="sonar.cs.opencover.reportsPaths">**/TestResults/**/coverage.opencover.xml</Property>
-  <Property Name="sonar.issue.ignore.multicriteria">emptyblock,linqloop,nestedternary,makestatic,flagsenum,forcounter,publicexception,hardcodedpath,emptyclass,testassertion,callerinfo,catchlogging,parameters,shelllocals</Property>
+  <Property Name="sonar.issue.ignore.multicriteria">emptyblock,linqloop,nestedternary,makestatic,flagsenum,publicexception,hardcodedpath,emptyclass,testassertion,callerinfo,catchlogging,parameters,shelllocals</Property>
   <Property Name="sonar.issue.ignore.multicriteria.emptyblock.ruleKey">csharpsquid:S108</Property>
   <Property Name="sonar.issue.ignore.multicriteria.emptyblock.resourceKey">**/*</Property>
   <Property Name="sonar.issue.ignore.multicriteria.linqloop.ruleKey">csharpsquid:S3267</Property>
@@ -13,8 +13,6 @@
   <Property Name="sonar.issue.ignore.multicriteria.makestatic.resourceKey">**/*</Property>
   <Property Name="sonar.issue.ignore.multicriteria.flagsenum.ruleKey">csharpsquid:S3265</Property>
   <Property Name="sonar.issue.ignore.multicriteria.flagsenum.resourceKey">**/*</Property>
-  <Property Name="sonar.issue.ignore.multicriteria.forcounter.ruleKey">csharpsquid:S1994</Property>
-  <Property Name="sonar.issue.ignore.multicriteria.forcounter.resourceKey">**/*</Property>
   <Property Name="sonar.issue.ignore.multicriteria.publicexception.ruleKey">csharpsquid:S3871</Property>
   <Property Name="sonar.issue.ignore.multicriteria.publicexception.resourceKey">**/*</Property>
   <Property Name="sonar.issue.ignore.multicriteria.hardcodedpath.ruleKey">csharpsquid:S1075</Property>
