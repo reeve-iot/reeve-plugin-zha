@@ -99,6 +99,46 @@ those of an existing entry, add the manufacturer name there. Otherwise add an en
 Take knowledge only from a source whose licence permits it, such as zigbee-herdsman-converters (MIT). Do not take it from
 zigpy, Zigbee2MQTT itself or other projects under the GPL.
 
+## Proposing a change
+
+Open a pull request against `main`.
+
+CodeRabbit reviews a pull request once, when it is opened against `main`. Later pushes are not reviewed automatically:
+comment `@coderabbitai review` to review the commits since the last review, or `@coderabbitai full review` to review the
+whole change again. Renovate's pull requests are skipped. Its settings live in `.coderabbit.yaml`.
+
+## SonarQube Cloud
+
+The `CI` workflow also uploads a SonarQube Cloud analysis when the `SONAR_TOKEN` secret is present, on pull requests and on
+`main`. Without the secret a notice in the run says that nothing was analysed. The project uses the
+built-in **Sonar way comprehensive** quality profile, and everything else about the analysis lives in
+`.github/sonarqube/SonarQube.Analysis.xml`, which the scanner reads through `/s:`: the coverage
+settings and the rules the repository turns off. SonarQube Cloud raises only rules scoped to test code in the test
+projects.
+
+No method may exceed a cognitive complexity of 15 (S3776). The rule is on in SonarQube Cloud and reports on the pull
+request; split the method rather than raising the limit.
+
+| Rule | Why it is off |
+|---|---|
+| S108 empty block | An empty `catch` of a named exception is the deliberate form here, and the rule asks for a comment, which the code does not carry. Swallowing a generic exception is still caught by S2486. |
+| S3267 loop to LINQ | A plain loop is kept where it allocates less; the choice is not a defect. |
+| S3358 nested ternary | Style only. |
+| S2325 could be static | Duplicates CA1822, which the build already reports. |
+| S3265 bitwise on a non-flags enum | Some external APIs compose values of a non-flags enum by bitwise or. |
+| S1994 loop counter not in the condition | Flags the `for (var attempt = 1; ; attempt++)` retry form. |
+| S3871 exception type not public | Internal exceptions that never leave the assembly are deliberate. |
+| S1075 hard-coded path | Flags documented default paths and URIs. |
+| S2094 empty class | Flags marker types. |
+| S2699 test without an assertion | Tests prove behaviour through awaited signals and shared helpers that the rule does not recognise. |
+| S3236 caller information passed explicitly | A guard on a member of an argument passes the argument's name, so `ParamName` names a parameter, as S3928 asks. |
+| S6667 exception not passed to the log call | An expected condition, such as a timeout the code waits for or a lost race, is logged as a sentence; its stack trace says nothing. |
+| S107 too many parameters | Constructors take their injected dependencies, and internal helpers take the state they work on explicitly. A parameter object made only to lower the count adds a type without making the code clearer. |
+| S7679 shell function parameters assigned to locals | Style only; short functions read `$1` directly. |
+
+A rule is turned off here, with its reason in this table, never in the SonarQube Cloud quality profile. A single
+finding that is wrong, or one the code keeps on purpose, is marked as a false positive or won't fix in SonarQube Cloud.
+
 ## Releasing
 
 1. Move the changes under a new heading `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`.
