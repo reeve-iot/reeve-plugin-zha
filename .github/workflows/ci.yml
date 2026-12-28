@@ -26,15 +26,41 @@ jobs:
     name: Build, test and pack
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      ANALYSE: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
     steps:
+      - name: Say that nothing is analysed
+        if: ${{ env.SONAR_TOKEN == '' && env.ANALYSE == 'true' }}
+        run: |
+          echo "::notice title=SonarCloud::Not analysed: the secret SONAR_TOKEN is not set."
+          echo "**Not analysed.** The secret \`SONAR_TOKEN\` is not set." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+      - if: ${{ env.SONAR_TOKEN != '' && env.ANALYSE == 'true' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - if: ${{ env.SONAR_TOKEN != '' && env.ANALYSE == 'true' }}
+        run: dotnet tool restore
+      - if: ${{ env.SONAR_TOKEN != '' && env.ANALYSE == 'true' }}
+        run: >
+          dotnet sonarscanner begin
+          /k:"reeve-iot_reeve-plugin-zha"
+          /o:"reeve-iot"
+          /d:sonar.host.url="https://sonarcloud.io"
+          /d:sonar.token="$SONAR_TOKEN"
+          /s:"$GITHUB_WORKSPACE/.github/sonarqube/SonarQube.Analysis.xml"
       - run: dotnet build ReevePluginZha.slnx -c Release
-      - run: dotnet test ReevePluginZha.slnx -c Release --no-build --verbosity minimal
+      - run: dotnet test ReevePluginZha.slnx -c Release --no-build --verbosity minimal --collect "XPlat Code Coverage;Format=opencover"
+      - if: ${{ success() && env.SONAR_TOKEN != '' && env.ANALYSE == 'true' }}
+        run: dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
       - name: Test the OS package notices generator
         run: sh tools/third-party-notices/test-os-packages.sh
       - name: Test the Rust package notices generator
