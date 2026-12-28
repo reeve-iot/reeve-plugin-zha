@@ -45,7 +45,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
     public void Dispose()
     {
-        _network.Stop();
+        _network.Dispose();
         _data.Delete(recursive: true);
     }
 
@@ -134,10 +134,9 @@ public sealed class ZigbeeNetworkTests : IDisposable
         await _changed.UntilAsync(() => _published.Device(Meter).Traits.GetValueOrDefault("1/0702/0302") == 3600, "the scale");
         _published.Device(Meter).Traits["1/0702/0300"].Should().Be(0, "a meter that names no unit counts kilowatt-hours");
 
-        var restarted = Build();
+        using var restarted = Build();
         restarted.Receive(Device(Meter, sleepy: true, interviewed: false, ZhaClusters.Metering));
         _published.Device(Meter).Traits.Should().ContainKey("1/0702/0302");
-        restarted.Stop();
     }
 
     [Fact]
@@ -395,13 +394,30 @@ public sealed class ZigbeeNetworkTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_data.FullName, "traits.json"), stored);
         _radio.Answers[(Meter, ZhaClusters.Metering)] = new Dictionary<int, double?> { [0x0301] = 1, [0x0302] = 1000 };
         using var stopping = new CancellationTokenSource();
-        var network = Build();
+        using var network = Build();
 
         network.Receive(Device(Meter, sleepy: false, interviewed: false, ZhaClusters.Metering));
         await network.BackgroundWorkAsync();
 
         _published.Device(Meter).Traits["1/0702/0302"].Should().Be(1000);
-        network.Stop();
+    }
+
+    [Fact]
+    public async Task A_disposed_network_ends_its_work_and_starts_none()
+    {
+        _radio.HeldReads[Lamp] = new TaskCompletionSource().Task;
+        _network.Receive(Device(Lamp, sleepy: false, interviewed: false, ZhaClusters.OnOff));
+        await _changed.UntilAsync(() => _radio.Requests.Any(request => request.Ieee == Lamp), "the lamp to be read");
+        _network.BackgroundWorkAsync().IsCompleted.Should().BeFalse();
+
+        _network.Dispose();
+        _network.BackgroundWorkAsync().IsCompleted.Should().BeTrue();
+        _network.Stop();
+        var asked = _radio.Requests.Count;
+        _network.Receive(Device(Meter, sleepy: false, interviewed: false, ZhaClusters.OnOff));
+
+        _network.BackgroundWorkAsync().IsCompleted.Should().BeTrue();
+        _radio.Requests.Should().HaveCount(asked);
     }
 
     [Fact]
@@ -522,6 +538,8 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
         public ConcurrentDictionary<string, Task> Held { get; } = new();
 
+        public ConcurrentDictionary<string, Task> HeldReads { get; } = new();
+
         public bool RefusesToOpen { get; set; }
 
         public string? RemovalError { get; set; }
@@ -545,6 +563,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
             if (request is { Op: "permit", Seconds: > 0 } && RefusesToOpen) return new RadioResponse(0, new RadioFailure("coordinator", "no"));
             if (request.Ieee is not { } ieee) return new RadioResponse(0);
             if (request.Op == "command" && Held.TryGetValue(ieee, out var held)) await held.WaitAsync(cancellationToken);
+            if (request.Op == "read" && HeldReads.TryGetValue(ieee, out var reading)) await reading.WaitAsync(cancellationToken);
             if (Silent.ContainsKey(ieee)) return new RadioResponse(0, new RadioFailure("timeout", "no response"));
             if (request.Op == "command" && Refused.ContainsKey(ieee)) return new RadioResponse(0, new RadioFailure("refused", "status 1"));
             if (request.Op == "remove" && RemovalError is { } code) return new RadioResponse(0, new RadioFailure(code, "no"));

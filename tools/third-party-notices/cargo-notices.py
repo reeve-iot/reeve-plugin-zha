@@ -13,8 +13,8 @@ class Refused(Exception):
 
 
 def permitted(expression):
-    alternatives = re.split(r"\s+OR\s+|/", re.sub(r"[()]", " ", expression))
-    return any(all(part.strip() in PERMITTED for part in re.split(r"\s+AND\s+", choice)) for choice in alternatives)
+    alternatives = re.split(r"\sOR\s|/", re.sub(r"[()]", " ", expression))
+    return any(all(part.strip() in PERMITTED for part in re.split(r"\sAND\s", choice)) for choice in alternatives)
 
 
 def shipped(metadata):

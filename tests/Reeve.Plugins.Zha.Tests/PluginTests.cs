@@ -48,6 +48,17 @@ public sealed class PluginTests : IAsyncDisposable
         _plugin.SendDeviceCommandAsync(SourceId, new DeviceCommand(DeviceType.Outlet, [DeviceCommandValue.Toggle("outlet.channels[1].isOn", true)]), CancellationToken.None);
 
     [Fact]
+    public async Task A_stopped_plugin_can_be_disposed_again_and_again()
+    {
+        await _plugin.StartAsync(CancellationToken.None);
+
+        await _plugin.StopAsync(CancellationToken.None);
+        await _plugin.DisposeAsync();
+
+        await _plugin.Invoking(plugin => plugin.DisposeAsync().AsTask()).Should().NotThrowAsync();
+    }
+
+    [Fact]
     public async Task A_command_never_changes_the_state_by_itself()
     {
         await _plugin.IngestDiscoveredDeviceAsync(Described(Plug));
@@ -88,7 +99,7 @@ public sealed class PluginTests : IAsyncDisposable
     [Fact]
     public async Task A_replica_that_only_watches_publishes_nothing_and_takes_over_with_the_full_state()
     {
-        var watching = (IAdapterObservationConsumer)_plugin;
+        var watching = _plugin;
         await watching.ObserveAsync(Observed("discovered", JsonSerializer.Serialize(Described(Plug), ZhaPluginJson.Default.DiscoveredDeviceMessage)), default);
         await watching.ObserveAsync(Observed("state", JsonSerializer.Serialize(Read(("1/0006/0000", 1)), ZhaPluginJson.Default.DeviceStateMessage)), default);
         _services.DeviceEventSink.Discovered.Should().BeEmpty();

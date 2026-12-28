@@ -12,7 +12,7 @@ internal static class TuyaReadings
 
     private const string Yes = "yes";
 
-    private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> Words =
+    private static readonly Dictionary<string, IReadOnlyDictionary<string, double>> Words =
         new Dictionary<string, IReadOnlyDictionary<string, double>>(StringComparer.Ordinal)
         {
             [SystemMode] = new Dictionary<string, double> { ["off"] = 0, ["auto"] = 1, ["cool"] = 3, ["heat"] = 4 },
@@ -20,7 +20,7 @@ internal static class TuyaReadings
             [CoverAction] = new Dictionary<string, double> { [OpenCover] = 1, [StopCover] = 0, [CloseCover] = -1 },
         };
 
-    private static readonly IReadOnlyDictionary<string, ReadingRule> Known = Rules
+    private static readonly Dictionary<string, ReadingRule> Known = Rules
         .Append(new ReadingRule(ZhaClusters.Tuya, Gas, "Gas", null, ReadingUse.Flag, _ => null))
         .Append(new ReadingRule(ZhaClusters.Tuya, Open, "Open", null, ReadingUse.Primary, _ => null))
         .DistinctBy(rule => rule.Key).ToDictionary(rule => rule.Key, StringComparer.Ordinal);

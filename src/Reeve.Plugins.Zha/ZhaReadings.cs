@@ -96,7 +96,7 @@ internal static class ZhaReadings
     public const string Gas = "gas";
     public const string Open = "open";
 
-    private static readonly IReadOnlyDictionary<int, (string Key, string Name)> ZoneTypes = new Dictionary<int, (string, string)>
+    private static readonly Dictionary<int, (string Key, string Name)> ZoneTypes = new Dictionary<int, (string, string)>
     {
         [0x000D] = (Motion, "Motion"),
         [0x0015] = (Contact, "Contact open"),

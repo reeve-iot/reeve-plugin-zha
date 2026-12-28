@@ -18,8 +18,9 @@ public sealed partial class ZhaPlugin
 
     private async Task StopWatchingSessionAsync()
     {
-        await _stopping.CancelAsync();
+        if (!_stopping.IsCancellationRequested) await _stopping.CancelAsync();
         await _sessionWatch;
+        _stopping.Dispose();
     }
 
     private async Task WatchSessionAsync(IWorkloadCommandSender sender, CancellationToken stopping)
@@ -33,7 +34,10 @@ public sealed partial class ZhaPlugin
             catch (Exception ex) when (!stopping.IsCancellationRequested)
             {
                 _session = WorkloadSessionOwnership.Unknown;
-                _logger.LogDebug(ex, "[Zha:{InstanceId}] could not read who holds the adapter session", InstanceId);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug(ex, "[Zha:{InstanceId}] could not read who holds the adapter session", InstanceId);
+                }
             }
             catch (OperationCanceledException)
             {

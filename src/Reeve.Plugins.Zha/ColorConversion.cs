@@ -42,11 +42,12 @@ internal static class ColorConversion
 
     public static (double Hue, double Saturation) ToHue(byte red, byte green, byte blue)
     {
-        double highest = Math.Max(red, Math.Max(green, blue));
+        var highest = Math.Max(red, Math.Max(green, blue));
         var spread = highest - Math.Min(red, Math.Min(green, blue));
         if (spread == 0) return (0, 0);
-        var sector = highest == red ? (green - blue) / spread : highest == green ? 2 + (blue - red) / spread : 4 + (red - green) / spread;
-        return ((sector * 60 + 360) % 360, spread / highest * 100);
+        double width = spread;
+        var sector = highest == red ? (green - blue) / width : highest == green ? 2 + (blue - red) / width : 4 + (red - green) / width;
+        return ((sector * 60 + 360) % 360, width / highest * 100);
     }
 
     private static byte Encode(double linear) =>
