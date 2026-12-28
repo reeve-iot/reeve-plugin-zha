@@ -52,7 +52,9 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
 
     public IReadOnlyList<string> AdapterOutput => _adapter!.Output;
 
-    public Task<IReadOnlyList<byte[]>> AdapterFilesAsync() => _adapter!.FilesAsync();
+    public async Task<IReadOnlyCollection<byte[]>> AdapterFilesAsync() => (await _adapter!.FilesAsync()).Values;
+
+    public async Task<byte[]> AdapterFileAsync(string name) => (await _adapter!.FilesAsync())[name];
 
     public RecordingDeviceEventSink Sink => Host.Services.DeviceEventSink;
 
@@ -86,6 +88,13 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
         await Coordinator.DisposeAsync();
         Coordinator = await SimulatedCoordinator.StartAsync(CancellationToken.None, kind);
         await StartAdapterAsync(NetworkKey);
+    }
+
+    public async Task ExchangeCoordinatorAsync(string kind, string networkKey)
+    {
+        await Coordinator.DisposeAsync();
+        Coordinator = await SimulatedCoordinator.StartAsync(CancellationToken.None, kind);
+        await _adapter!.RestartAsync(networkKey, Coordinator.Port);
     }
 
     public Task RestartAdapterAsync() => _adapter!.RestartAsync();

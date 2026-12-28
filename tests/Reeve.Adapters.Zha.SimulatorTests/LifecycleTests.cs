@@ -325,6 +325,21 @@ public sealed class NetworkIdentityTests : OwnSimulation
     }
 
     [Fact]
+    public async Task A_confirmed_new_network_on_a_refused_coordinator_loses_neither_the_devices_nor_the_key()
+    {
+        await Simulation.ExchangeCoordinatorAsync("z-stack-3.0", NewKey);
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "The network key is not the one");
+        var known = await Simulation.AdapterFileAsync("devices.json");
+
+        (await StartNewNetworkAsync(confirm: true)).Should().BeOfType<ConfigFlowResult.Error>().Which.Message.Should().Contain("Z-Stack 3.0.x");
+
+        (await Simulation.Coordinator.ChangesAsync()).Should().Be(0);
+        (await Simulation.AdapterFileAsync("devices.json")).Should().Equal(known);
+        await Simulation.StartAdapterAsync(Simulation.NetworkKey);
+        await Simulation.HealthAsync(PluginHealthStatus.Unhealthy, "Z-Stack 3.0.x");
+    }
+
+    [Fact]
     public async Task A_new_network_is_not_started_on_a_coordinator_that_still_holds_one()
     {
         await Simulation.StartAdapterAsync(NewKey);

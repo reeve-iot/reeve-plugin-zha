@@ -337,19 +337,38 @@ public sealed class ZigbeeNetworkTests : IDisposable
     }
 
     [Fact]
-    public async Task A_device_of_a_former_network_can_be_removed_by_force_once_every_known_device_has_been_read()
+    public async Task A_device_that_was_merely_offline_does_not_end_a_pairing_at_once()
     {
-        var plain = new ZhaControl(ZhaControlActions.Remove, Ieee: Lamp);
-        var forced = plain with { Force = true };
-        _network.Receive(new RadioStarted("c", "ezsp", "8", 15, false, Devices: 1));
+        _network.Receive(Device(Lamp, sleepy: false, interviewed: false, ZhaClusters.OnOff));
+        await _network.BackgroundWorkAsync();
+        _radio.Silent.TryAdd(Lamp, 0);
+        _time.Advance(ZigbeeNetwork.MainsSilence + OneMinute);
+        _network.CheckSilentDevices();
+        await ReachableAsync(Lamp, false);
+        _radio.Silent.Clear();
+        await _network.ControlAsync(new ZhaControl(ZhaControlActions.StartPairing, "flow", 60), CancellationToken.None);
+        _network.Receive(new RadioPermit(60));
 
-        (await _network.ControlAsync(forced, CancellationToken.None)).ErrorCode.Should().Be(ZhaErrorCodes.CoordinatorUnavailable, "the lamp may be the one not read yet");
-        _network.Receive(Device(Meter, sleepy: true, interviewed: false, ZhaClusters.Metering));
-        (await _network.ControlAsync(plain, CancellationToken.None)).ErrorCode.Should().Be(ZhaErrorCodes.UnknownDevice);
-        _published.Flag(Lamp, ZhaTelemetryKeys.Removed).Should().BeNull();
+        _network.Receive(new RadioJoined(Lamp, null));
 
-        (await _network.ControlAsync(forced, CancellationToken.None)).ErrorCode.Should().BeNull();
-        _published.Flag(Lamp, ZhaTelemetryKeys.Removed).Should().BeTrue();
+        _network.Pairing.StatusFor("flow")!.Phase.Should().Be(ZhaPairingPhases.Waiting);
+    }
+
+    [Theory]
+    [InlineData(null, false, null)]
+    [InlineData(null, true, null)]
+    [InlineData("unknown_device", false, ZhaErrorCodes.UnknownDevice)]
+    [InlineData("unknown_device", true, null)]
+    [InlineData("coordinator", true, ZhaErrorCodes.CoordinatorUnavailable)]
+    public async Task The_radio_decides_whether_a_device_the_adapter_does_not_know_is_removed(string? answer, bool force, string? expected)
+    {
+        _radio.RemovalError = answer;
+
+        var outcome = await _network.ControlAsync(new ZhaControl(ZhaControlActions.Remove, Ieee: Lamp, Force: force), CancellationToken.None);
+
+        outcome.ErrorCode.Should().Be(expected);
+        _radio.Requests.Should().ContainSingle(request => request.Op == "remove" && request.Force == force);
+        (_published.Flag(Lamp, ZhaTelemetryKeys.Removed) == true).Should().Be(expected is null);
     }
 
     [Fact]
@@ -505,6 +524,8 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
         public bool RefusesToOpen { get; set; }
 
+        public string? RemovalError { get; set; }
+
         public Action<RadioEvent>? Received { get; set; }
 
         public ConcurrentDictionary<(string Ieee, int Cluster), IReadOnlyDictionary<int, double?>> Answers { get; } = new();
@@ -526,6 +547,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
             if (request.Op == "command" && Held.TryGetValue(ieee, out var held)) await held.WaitAsync(cancellationToken);
             if (Silent.ContainsKey(ieee)) return new RadioResponse(0, new RadioFailure("timeout", "no response"));
             if (request.Op == "command" && Refused.ContainsKey(ieee)) return new RadioResponse(0, new RadioFailure("refused", "status 1"));
+            if (request.Op == "remove" && RemovalError is { } code) return new RadioResponse(0, new RadioFailure(code, "no"));
             if (request.Op != "read") return new RadioResponse(0);
             var values = Answers.GetValueOrDefault((ieee, request.Cluster!.Value), Nothing);
             Received?.Invoke(new RadioAttributes(ieee, request.Endpoint!.Value, request.Cluster!.Value, values));

@@ -91,10 +91,10 @@ internal sealed class ZigbeeNetwork(
                 break;
             case RadioJoined joined:
                 var returned = _devices.TryGetValue(joined.Ieee, out var known);
-                var wasGone = known?.Reachable == false;
+                var hadLeft = known?.HasLeft == true;
                 if (known is not null) MarkHeard(known);
                 if (joined.Rejoin == true) break;
-                if ((returned && !wasGone && joined.Rejoin is null ? Pairing.Returned(joined.Ieee) : Pairing.Joined(joined.Ieee)) && known is not null)
+                if ((returned && !hadLeft && joined.Rejoin is null ? Pairing.Returned(joined.Ieee) : Pairing.Joined(joined.Ieee)) && known is not null)
                 {
                     RunInBackground(known, () => radio.RequestAsync(new RadioRequest(0, "interview", known.Ieee), _stopping.Token));
                 }
@@ -104,7 +104,9 @@ internal sealed class ZigbeeNetwork(
                 Complete(failed.Ieee, new CommandOutcome(ZhaErrorCodes.DeviceTimeout, $"The device did not answer: {failed.Message}."));
                 break;
             case RadioLeft left:
-                if (_devices.TryGetValue(left.Ieee, out var gone)) SetReachable(gone, false);
+                if (!_devices.TryGetValue(left.Ieee, out var gone)) break;
+                gone.HasLeft = true;
+                SetReachable(gone, false);
                 break;
             case RadioRemoved removed:
                 Forget(removed.Ieee);
@@ -263,23 +265,16 @@ internal sealed class ZigbeeNetwork(
 
     private async Task<CommandOutcome> RemoveAsync(string ieee, bool force, CancellationToken cancellationToken)
     {
-        if (!_devices.ContainsKey(ieee))
-        {
-            if (!force) return UnknownDevice(ieee);
-            if (radio.Status is not { Ready: true } || _devices.Count < _expected)
-            {
-                return new CommandOutcome(ZhaErrorCodes.CoordinatorUnavailable, "The Zigbee coordinator is not ready. Try again when it is.");
-            }
-            traits.Forget(ieee);
-            Publisher?.Publish(Message(ieee, ZhaTelemetryKeys.Removed, true));
-            return CommandOutcome.Done;
-        }
+        var described = _devices.ContainsKey(ieee);
         _removing[ieee] = 0;
         try
         {
             var response = await radio.RequestAsync(new RadioRequest(0, "remove", ieee, Force: force), cancellationToken);
-            if (response.Error is { } error) return Refusal(error);
+            if (response.Error is { } error && !(force && error.Code == "unknown_device")) return Refusal(error);
             Forget(ieee);
+            if (described) return CommandOutcome.Done;
+            traits.Forget(ieee);
+            Publisher?.Publish(Message(ieee, ZhaTelemetryKeys.Removed, true));
             return CommandOutcome.Done;
         }
         finally
@@ -521,6 +516,7 @@ internal sealed class ZigbeeNetwork(
     {
         device.HeardAt = time.GetTimestamp();
         device.Heard = true;
+        device.HasLeft = false;
         SetReachable(device, true);
         if (time.GetElapsedTime(device.TraitsAskedAt) > RetryPause && MissingTraits(device).Count > 0)
         {
@@ -664,6 +660,8 @@ internal sealed class ZigbeeNetwork(
         public bool? Reachable { get; set; }
 
         public bool Heard { get; set; }
+
+        public bool HasLeft { get; set; }
 
         public long HeardAt { get; set; } = now;
 

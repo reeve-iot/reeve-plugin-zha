@@ -21,8 +21,8 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use zigbee_host::port::{self, FlowControl, Port};
 use zigbee_host::{
-    install_code, probe, Adapter, AnyAdapter, Device, Host, HostConfig, HostError, HostEvent,
-    NcpKind, NetworkSettings, RawZcl, StartMode, StartOutcome, HOST_ENDPOINT,
+    install_code, probe, Adapter, AdapterEvent, AnyAdapter, Device, Host, HostConfig, HostError,
+    HostEvent, NcpKind, NetworkSettings, RawZcl, StartMode, StartOutcome, HOST_ENDPOINT,
 };
 use zigbee_primitives::Ieee;
 use zigbee_zcl::defs::FieldKind;
@@ -158,6 +158,18 @@ struct Running {
     formed: bool,
 }
 
+async fn connect(
+    io: Guarded<Port>,
+    kind: NcpKind,
+) -> Result<(AnyAdapter, UnboundedReceiver<AdapterEvent>), Problem> {
+    let (adapter, events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
+    if let AnyAdapter::Znp(z_stack) = &adapter {
+        let version = z_stack.version();
+        support::check_z_stack(version.product, &version.firmware())?;
+    }
+    Ok((adapter, events))
+}
+
 async fn visit(
     path: &str,
     kind: NcpKind,
@@ -166,7 +178,7 @@ async fn visit(
     may_form: bool,
 ) -> Result<StartOutcome, Problem> {
     let (io, stopped) = Guarded::new(open(path).await?, kind, may_form);
-    let (adapter, _events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
+    let (adapter, _events) = connect(io, kind).await?;
     let mode = StartMode::Normal {
         settings: settings.clone(),
         replace_other: false,
@@ -209,11 +221,7 @@ async fn start(
     loop {
         let io = open(path).await?;
         let (io, stopped) = Guarded::new(io, kind, may_form);
-        let (adapter, adapter_events) = AnyAdapter::connect(io, kind).await.map_err(describe)?;
-        if let AnyAdapter::Znp(z_stack) = &adapter {
-            let version = z_stack.version();
-            support::check_z_stack(version.product, &version.firmware())?;
-        }
+        let (adapter, adapter_events) = connect(io, kind).await?;
         let (adapter_events, left) = coordinator::without_departures(adapter_events);
         let (coordinator, observed) = Coordinator::new(adapter);
         let config = HostConfig {
