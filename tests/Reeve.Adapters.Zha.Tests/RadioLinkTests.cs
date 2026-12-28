@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reeve.Adapters.Zha.TestSupport;
 using Xunit;
@@ -47,7 +48,7 @@ public sealed class RadioLinkTests : IAsyncLifetime
 
     private async Task<FakeProcess> ProcessAsync(int number)
     {
-        await _changed.UntilAsync(() => _processes.Started.Count >= number, $"start {number} of the radio");
+        await _changed.UntilAsync(() => _processes.Started.Length >= number, $"start {number} of the radio");
         return _processes.Started[number - 1];
     }
 
@@ -104,7 +105,7 @@ public sealed class RadioLinkTests : IAsyncLifetime
 
         var first = _link.RequestAsync(new RadioRequest(0, "permit", Seconds: 60), CancellationToken.None);
         var second = _link.RequestAsync(new RadioRequest(0, "permit", Seconds: 0), CancellationToken.None);
-        await _changed.UntilAsync(() => process.Written.Count == 2, "both requests");
+        await _changed.UntilAsync(() => process.Written.Length == 2, "both requests");
         process.Say("""{"event":"response","id":2,"error":{"code":"invalid","message":"no"}}""");
         process.Say("""{"event":"response","id":1}""");
 
@@ -120,7 +121,7 @@ public sealed class RadioLinkTests : IAsyncLifetime
         process.Say(Started);
         await StatusAsync(status => status.Ready);
         var unanswered = _link.RequestAsync(new RadioRequest(0, "permit", Seconds: 60), CancellationToken.None);
-        await _changed.UntilAsync(() => process.Written.Count == 1, "the request");
+        await _changed.UntilAsync(() => process.Written.Length == 1, "the request");
 
         process.End();
 
@@ -201,6 +202,19 @@ public sealed class RadioLinkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_log_names_the_channel_and_coordinator_of_a_network_that_is_up()
+    {
+        var logger = new RecordingLogger<RadioLink>();
+        var link = new RadioLink(Options(), _processes, logger, _time);
+        Run(link);
+        (await ProcessAsync(1)).Say(Started);
+
+        await _changed.UntilAsync(() => link.Status is { Ready: true }, "the network");
+
+        logger.Entries.Should().Contain((LogLevel.Information, "Zigbee network up on channel 15, coordinator znp 1, formed False"));
+    }
+
+    [Fact]
     public async Task A_line_that_cannot_be_read_does_not_stop_the_radio()
     {
         Run();
@@ -231,7 +245,7 @@ public sealed class RadioLinkTests : IAsyncLifetime
     {
         private readonly ConcurrentQueue<FakeProcess> _started = new();
 
-        public IReadOnlyList<FakeProcess> Started => _started.ToArray();
+        public FakeProcess[] Started => _started.ToArray();
 
         public ConcurrentQueue<bool> NewNetworks { get; } = new();
 
@@ -253,7 +267,7 @@ public sealed class RadioLinkTests : IAsyncLifetime
 
         public ChannelReader<string> Lines => _lines.Reader;
 
-        public IReadOnlyList<string> Written => _written.ToArray();
+        public string[] Written => _written.ToArray();
 
         public bool Disposed => _disposed;
 

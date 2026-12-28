@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reeve.Adapters.Protocol;
 using Reeve.Adapters.Zha.Contracts;
@@ -32,10 +33,10 @@ public sealed class ZigbeeNetworkTests : IDisposable
         _network = Build();
     }
 
-    private ZigbeeNetwork Build()
+    private ZigbeeNetwork Build(ILogger<ZigbeeNetwork>? logger = null)
     {
         _options.DataDirectory = _data.FullName;
-        var network = new ZigbeeNetwork(_options, _radio, new TraitStore(_options, NullLogger<TraitStore>.Instance), NullLogger<ZigbeeNetwork>.Instance, _time)
+        var network = new ZigbeeNetwork(_options, _radio, new TraitStore(_options, NullLogger<TraitStore>.Instance), logger ?? NullLogger<ZigbeeNetwork>.Instance, _time)
         {
             Publisher = _published,
         };
@@ -45,7 +46,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
     public void Dispose()
     {
-        _network.Stop();
+        _network.Dispose();
         _data.Delete(recursive: true);
     }
 
@@ -134,10 +135,9 @@ public sealed class ZigbeeNetworkTests : IDisposable
         await _changed.UntilAsync(() => _published.Device(Meter).Traits.GetValueOrDefault("1/0702/0302") == 3600, "the scale");
         _published.Device(Meter).Traits["1/0702/0300"].Should().Be(0, "a meter that names no unit counts kilowatt-hours");
 
-        var restarted = Build();
+        using var restarted = Build();
         restarted.Receive(Device(Meter, sleepy: true, interviewed: false, ZhaClusters.Metering));
         _published.Device(Meter).Traits.Should().ContainKey("1/0702/0302");
-        restarted.Stop();
     }
 
     [Fact]
@@ -284,6 +284,17 @@ public sealed class ZigbeeNetworkTests : IDisposable
         _network.Pairing.StatusFor("flow").Should().BeNull();
     }
 
+    [Fact]
+    public async Task A_pairing_refused_while_the_adapter_stops_asks_the_radio_nothing_more()
+    {
+        _radio.RefusesToOpen = true;
+        _network.Stop();
+
+        (await _network.ControlAsync(new ZhaControl(ZhaControlActions.StartPairing, "flow", 60), CancellationToken.None)).ErrorCode.Should().NotBeNull();
+
+        _radio.Requests.Where(request => request.Op == "permit").Select(request => request.Seconds).Should().Equal(60);
+    }
+
     [Theory]
     [InlineData(true, ZhaPairingPhases.Failed)]
     [InlineData(false, ZhaPairingPhases.Paired)]
@@ -395,13 +406,30 @@ public sealed class ZigbeeNetworkTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_data.FullName, "traits.json"), stored);
         _radio.Answers[(Meter, ZhaClusters.Metering)] = new Dictionary<int, double?> { [0x0301] = 1, [0x0302] = 1000 };
         using var stopping = new CancellationTokenSource();
-        var network = Build();
+        using var network = Build();
 
         network.Receive(Device(Meter, sleepy: false, interviewed: false, ZhaClusters.Metering));
         await network.BackgroundWorkAsync();
 
         _published.Device(Meter).Traits["1/0702/0302"].Should().Be(1000);
-        network.Stop();
+    }
+
+    [Fact]
+    public async Task A_disposed_network_ends_its_work_and_starts_none()
+    {
+        _radio.HeldReads[Lamp] = new TaskCompletionSource().Task;
+        _network.Receive(Device(Lamp, sleepy: false, interviewed: false, ZhaClusters.OnOff));
+        await _changed.UntilAsync(() => _radio.Requests.Any(request => request.Ieee == Lamp), "the lamp to be read");
+        _network.BackgroundWorkAsync().IsCompleted.Should().BeFalse();
+
+        _network.Dispose();
+        _network.BackgroundWorkAsync().IsCompleted.Should().BeTrue();
+        _network.Stop();
+        var asked = _radio.Requests.Length;
+        _network.Receive(Device(Meter, sleepy: false, interviewed: false, ZhaClusters.OnOff));
+
+        _network.BackgroundWorkAsync().IsCompleted.Should().BeTrue();
+        _radio.Requests.Should().HaveCount(asked);
     }
 
     [Fact]
@@ -486,6 +514,23 @@ public sealed class ZigbeeNetworkTests : IDisposable
         await SentAsync(0x24, $"0800{seconds:x8}{seconds + 7200:x8}");
     }
 
+    [Fact]
+    public void A_datapoint_of_an_unknown_tuya_model_is_logged_once_with_its_value()
+    {
+        var logger = new RecordingLogger<ZigbeeNetwork>();
+        using var network = Build(logger);
+        network.Receive(Tuya("_TZE200_unheardof", sleepy: true));
+
+        network.Receive(TuyaFrame(0x02, "0001" + "0201000101"));
+        network.Receive(TuyaFrame(0x02, "0002" + "0201000100"));
+        network.Receive(TuyaFrame(0x02, "0003" + "0600000309f6ff"));
+
+        logger.Entries.Where(entry => entry.Message.Contains("not in the table of Tuya models")).Select(entry => entry.Message).Should()
+            .SatisfyRespectively(
+                first => first.Should().Contain("datapoint 2 ").And.EndWith("value 1"),
+                second => second.Should().Contain("datapoint 6 ").And.EndWith("value 09f6ff"));
+    }
+
     [Theory]
     [InlineData("0001")]
     [InlineData("00010102")]
@@ -514,13 +559,15 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
         public RadioStatus? Status { get; } = new(true, null);
 
-        public IReadOnlyList<RadioRequest> Requests => _requests.ToArray();
+        public RadioRequest[] Requests => _requests.ToArray();
 
         public ConcurrentDictionary<string, byte> Silent { get; } = new();
 
         public ConcurrentDictionary<string, byte> Refused { get; } = new();
 
         public ConcurrentDictionary<string, Task> Held { get; } = new();
+
+        public ConcurrentDictionary<string, Task> HeldReads { get; } = new();
 
         public bool RefusesToOpen { get; set; }
 
@@ -545,6 +592,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
             if (request is { Op: "permit", Seconds: > 0 } && RefusesToOpen) return new RadioResponse(0, new RadioFailure("coordinator", "no"));
             if (request.Ieee is not { } ieee) return new RadioResponse(0);
             if (request.Op == "command" && Held.TryGetValue(ieee, out var held)) await held.WaitAsync(cancellationToken);
+            if (request.Op == "read" && HeldReads.TryGetValue(ieee, out var reading)) await reading.WaitAsync(cancellationToken);
             if (Silent.ContainsKey(ieee)) return new RadioResponse(0, new RadioFailure("timeout", "no response"));
             if (request.Op == "command" && Refused.ContainsKey(ieee)) return new RadioResponse(0, new RadioFailure("refused", "status 1"));
             if (request.Op == "remove" && RemovalError is { } code) return new RadioResponse(0, new RadioFailure(code, "no"));

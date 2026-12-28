@@ -24,7 +24,7 @@ internal sealed class ZigbeeNetwork(
     IRadio radio,
     TraitStore traits,
     ILogger<ZigbeeNetwork> logger,
-    TimeProvider time)
+    TimeProvider time) : IDisposable
 {
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan MainsSilence = TimeSpan.FromMinutes(15);
@@ -55,7 +55,18 @@ internal sealed class ZigbeeNetwork(
 
     public int DeviceCount => _devices.Count;
 
-    public void Stop() => _stopping.Cancel();
+    public void Stop()
+    {
+        if (!_stopping.IsCancellationRequested) _stopping.Cancel();
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        Task.WaitAll([.. _work.Keys], CancellationToken.None);
+        _background.Dispose();
+        _stopping.Dispose();
+    }
 
     public void Receive(RadioEvent message)
     {
@@ -201,7 +212,7 @@ internal sealed class ZigbeeNetwork(
                 }
                 var request = step.Command is { } name
                     ? new RadioRequest(0, "command", device.Ieee, step.Endpoint, step.Cluster, name, step.Values, Within: within)
-                    : new RadioRequest(0, "write", device.Ieee, step.Endpoint, step.Cluster, Attribute: step.Attribute, Value: step.Values.FirstOrDefault(), Within: within);
+                    : new RadioRequest(0, "write", device.Ieee, step.Endpoint, step.Cluster, Attribute: step.Attribute, Value: step.Values.ElementAtOrDefault(0), Within: within);
                 var response = await radio.RequestAsync(request, cancellationToken);
                 if (response.Error is { } error) return Refusal(error);
                 MarkHeard(device);
@@ -251,7 +262,7 @@ internal sealed class ZigbeeNetwork(
             if (!opened)
             {
                 Pairing.TryStop(flow);
-                await radio.RequestAsync(new RadioRequest(0, "permit", Seconds: 0), _stopping.Token);
+                if (!_stopping.IsCancellationRequested) await radio.RequestAsync(new RadioRequest(0, "permit", Seconds: 0), _stopping.Token);
             }
         }
     }
@@ -457,7 +468,7 @@ internal sealed class ZigbeeNetwork(
         {
             foreach (var report in reports)
             {
-                if (unknown && device.Unknown.Add(report.Dp))
+                if (unknown && device.Unknown.Add(report.Dp) && logger.IsEnabled(LogLevel.Information))
                 {
                     logger.LogInformation("Device {Ieee} of {Manufacturer} is not in the table of Tuya models. Its datapoint {Dp} has type {Type} and value {Value}",
                         device.Ieee, device.Description.Manufacturer, report.Dp, report.DataType, report.Number?.ToString(CultureInfo.InvariantCulture) ?? Convert.ToHexStringLower(report.Data));
@@ -553,7 +564,8 @@ internal sealed class ZigbeeNetwork(
 
     private void RunInBackground(Known device, Func<Task> work)
     {
-        var running = Task.Run(() => AttemptAsync(device, work));
+        if (_stopping.IsCancellationRequested) return;
+        var running = Task.Run(() => AttemptAsync(device, work), CancellationToken.None);
         _work[running] = 0;
         running.ContinueWith(finished => _work.TryRemove(finished, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }

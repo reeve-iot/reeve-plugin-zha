@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\ChangeSignal.cs" LinkBase="Shared" />
+    <Compile Include="..\Shared\RecordingLogger.cs" LinkBase="Shared" />
   </ItemGroup>
 
   <ItemGroup>

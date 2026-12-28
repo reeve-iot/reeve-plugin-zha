@@ -163,8 +163,7 @@ internal sealed class RadioLink(
                         startDeadline.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                         waiting = stopping;
                         _process = process;
-                        logger.LogInformation("Zigbee network up on channel {Channel}, coordinator {Kind} {Firmware}, formed {Formed}",
-                            started.Channel, started.Kind, started.Firmware, started.Formed);
+                        LogStarted(started);
                         SetStatus(new RadioStatus(true, null), statusChanged);
                     }
                     if (message is RadioNotice notice)
@@ -191,6 +190,13 @@ internal sealed class RadioLink(
             FailPending();
         }
         return failure ?? new RadioFailed("The radio process ended without a reason. Its output is in the adapter log.");
+    }
+
+    private void LogStarted(RadioStarted started)
+    {
+        if (!logger.IsEnabled(LogLevel.Information)) return;
+        logger.LogInformation("Zigbee network up on channel {Channel}, coordinator {Kind} {Firmware}, formed {Formed}",
+            started.Channel, started.Kind, started.Firmware, started.Formed);
     }
 
     private RadioEvent? Parse(string line)

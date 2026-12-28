@@ -13,7 +13,7 @@ internal static class ZhaCommandTranslator
     private const int SystemMode = 0x001C;
     private const double Immediately = 0;
 
-    private static readonly IReadOnlyDictionary<string, int> Modes = new Dictionary<string, int>(StringComparer.Ordinal)
+    private static readonly Dictionary<string, int> Modes = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         [ClimateModeTokens.SystemOff] = 0,
         [ClimateModeTokens.Auto] = 1,

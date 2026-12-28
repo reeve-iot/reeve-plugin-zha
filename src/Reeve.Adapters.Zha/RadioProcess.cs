@@ -20,6 +20,8 @@ internal interface IRadioProcessFactory
 
 internal sealed class RadioProcessFactory(ZhaAdapterOptions options, ILogger<RadioProcess> logger) : IRadioProcessFactory
 {
+    private static readonly string[] NewNetworkArguments = ["new-network"];
+
     public IRadioProcess Start(bool newNetwork)
     {
         Directory.CreateDirectory(options.DataDirectory);
@@ -29,7 +31,7 @@ internal sealed class RadioProcessFactory(ZhaAdapterOptions options, ILogger<Rad
     internal static ProcessStartInfo BuildStartInfo(ZhaAdapterOptions options, bool newNetwork = false)
     {
         var start = new ProcessStartInfo(options.RadioExecutable,
-            [options.Coordinator, options.DataDirectory, options.Channel.ToString(CultureInfo.InvariantCulture), .. newNetwork ? new[] { "new-network" } : []])
+            [options.Coordinator, options.DataDirectory, options.Channel.ToString(CultureInfo.InvariantCulture), .. newNetwork ? NewNetworkArguments : []])
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -91,7 +93,7 @@ internal sealed class RadioProcess : IRadioProcess
             var level = text.StartsWith("ERROR", StringComparison.Ordinal) ? LogLevel.Error
                 : text.StartsWith("WARN", StringComparison.Ordinal) ? LogLevel.Warning
                 : LogLevel.Information;
-            _logger.Log(level, "zigbee-radio: {Line}", text);
+            if (_logger.IsEnabled(level)) _logger.Log(level, "zigbee-radio: {Line}", text);
         }
     }
 
