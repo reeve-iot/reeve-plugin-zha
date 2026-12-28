@@ -27,6 +27,9 @@ own plugin: it contains no code of that integration or of the libraries it is bu
 | Silicon Labs EFR32 | EmberZNet 7.4 to 8.x, as a network co-processor |
 | Texas Instruments CC2652, CC1352 | Z-Stack 3.x.0 |
 
+A coordinator that already runs another Zigbee network is left alone. [The network
+key](docs/operations/README.md#the-network-key) describes how to use it here.
+
 ## Documentation
 
 - [Operations](docs/operations/README.md): installing, pairing, the network key, problems.
