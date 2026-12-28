@@ -1,6 +1,8 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Reeve.Adapters.Protocol;
+using Reeve.Adapters.Zha.TestSupport;
 using Reeve.Adapters.Zha.Contracts;
 using Reeve.Contracts;
 using Reeve.Contracts.Devices.Canonical;
@@ -56,6 +58,19 @@ public sealed class PluginTests : IAsyncDisposable
         await _plugin.DisposeAsync();
 
         await _plugin.Invoking(plugin => plugin.DisposeAsync().AsTask()).Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task A_session_holder_that_cannot_be_read_is_logged()
+    {
+        var logger = new RecordingLogger();
+        using var services = new FakePluginHostServices(logger);
+        services.With<IWorkloadCommandSender>(new FakeSender { Ownership = () => throw new TimeoutException("no answer") });
+        await using var plugin = Create(services);
+
+        await plugin.StartAsync(CancellationToken.None);
+
+        logger.Entries.Should().Contain(entry => entry.Level == LogLevel.Debug && entry.Message.EndsWith("could not read who holds the adapter session"));
     }
 
     [Fact]
@@ -245,6 +260,8 @@ public sealed class PluginTests : IAsyncDisposable
             return Task.FromResult(WorkloadCommandAwaitResult.Completed(Answer(command)));
         }
 
-        public ValueTask<WorkloadSessionOwnership> GetSessionOwnershipAsync(string workloadId, CancellationToken ct = default) => ValueTask.FromResult(WorkloadSessionOwnership.Local);
+        public Func<WorkloadSessionOwnership> Ownership { get; set; } = () => WorkloadSessionOwnership.Local;
+
+        public ValueTask<WorkloadSessionOwnership> GetSessionOwnershipAsync(string workloadId, CancellationToken ct = default) => ValueTask.FromResult(Ownership());
     }
 }

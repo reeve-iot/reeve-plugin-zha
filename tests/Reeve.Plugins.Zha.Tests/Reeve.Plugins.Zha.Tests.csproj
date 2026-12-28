@@ -19,6 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\RecordingLogger.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Reeve.Plugins.Zha\Reeve.Plugins.Zha.csproj" />
     <PackageReference Include="Reeve.Contracts" Version="$(ReeveSdkVersion)" />
     <PackageReference Include="Reeve.PluginAuthoring.TestKit" Version="$(ReeveTestKitVersion)" />

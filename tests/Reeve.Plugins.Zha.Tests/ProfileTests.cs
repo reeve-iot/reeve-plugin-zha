@@ -157,6 +157,20 @@ public sealed class ProfileTests
     public void Endpoints_of_other_profiles_are_left_out() =>
         Device(Endpoint(242, 0x0061, [ZhaClusters.OnOff], profile: 0xA1E0)).Profile().Description.Should().BeOfType<DiscoveredUnknownDevice>();
 
+    [Theory]
+    [InlineData(200, 100, 0, 30, 100)]
+    [InlineData(200, 0, 100, 330, 100)]
+    [InlineData(100, 200, 100, 120, 50)]
+    [InlineData(0, 100, 200, 210, 100)]
+    [InlineData(80, 80, 80, 0, 0)]
+    public void A_colour_has_the_hue_of_its_highest_channel(int red, int green, int blue, double hue, double saturation)
+    {
+        var actual = ColorConversion.ToHue((byte)red, (byte)green, (byte)blue);
+
+        actual.Hue.Should().BeApproximately(hue, 1e-9);
+        actual.Saturation.Should().BeApproximately(saturation, 1e-9);
+    }
+
     [Fact]
     public void A_colour_survives_the_way_to_the_device_and_back()
     {

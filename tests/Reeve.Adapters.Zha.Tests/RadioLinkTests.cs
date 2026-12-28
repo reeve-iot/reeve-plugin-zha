@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reeve.Adapters.Zha.TestSupport;
 using Xunit;
@@ -198,6 +199,19 @@ public sealed class RadioLinkTests : IAsyncLifetime
 
         (await late).Should().Contain("running");
         await NextStartIsOrdinaryAsync(3);
+    }
+
+    [Fact]
+    public async Task The_log_names_the_channel_and_coordinator_of_a_network_that_is_up()
+    {
+        var logger = new RecordingLogger<RadioLink>();
+        var link = new RadioLink(Options(), _processes, logger, _time);
+        Run(link);
+        (await ProcessAsync(1)).Say(Started);
+
+        await _changed.UntilAsync(() => link.Status is { Ready: true }, "the network");
+
+        logger.Entries.Should().Contain((LogLevel.Information, "Zigbee network up on channel 15, coordinator znp 1, formed False"));
     }
 
     [Fact]

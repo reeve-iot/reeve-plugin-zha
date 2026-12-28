@@ -63,7 +63,7 @@ internal sealed class ZigbeeNetwork(
     public void Dispose()
     {
         Stop();
-        Task.WaitAll([.. _work.Keys]);
+        Task.WaitAll([.. _work.Keys], CancellationToken.None);
         _background.Dispose();
         _stopping.Dispose();
     }

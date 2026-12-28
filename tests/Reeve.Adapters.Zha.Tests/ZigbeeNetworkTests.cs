@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reeve.Adapters.Protocol;
 using Reeve.Adapters.Zha.Contracts;
@@ -32,10 +33,10 @@ public sealed class ZigbeeNetworkTests : IDisposable
         _network = Build();
     }
 
-    private ZigbeeNetwork Build()
+    private ZigbeeNetwork Build(ILogger<ZigbeeNetwork>? logger = null)
     {
         _options.DataDirectory = _data.FullName;
-        var network = new ZigbeeNetwork(_options, _radio, new TraitStore(_options, NullLogger<TraitStore>.Instance), NullLogger<ZigbeeNetwork>.Instance, _time)
+        var network = new ZigbeeNetwork(_options, _radio, new TraitStore(_options, NullLogger<TraitStore>.Instance), logger ?? NullLogger<ZigbeeNetwork>.Instance, _time)
         {
             Publisher = _published,
         };
@@ -283,6 +284,17 @@ public sealed class ZigbeeNetworkTests : IDisposable
         _network.Pairing.StatusFor("flow").Should().BeNull();
     }
 
+    [Fact]
+    public async Task A_pairing_refused_while_the_adapter_stops_asks_the_radio_nothing_more()
+    {
+        _radio.RefusesToOpen = true;
+        _network.Stop();
+
+        (await _network.ControlAsync(new ZhaControl(ZhaControlActions.StartPairing, "flow", 60), CancellationToken.None)).ErrorCode.Should().NotBeNull();
+
+        _radio.Requests.Where(request => request.Op == "permit").Select(request => request.Seconds).Should().Equal(60);
+    }
+
     [Theory]
     [InlineData(true, ZhaPairingPhases.Failed)]
     [InlineData(false, ZhaPairingPhases.Paired)]
@@ -413,7 +425,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
         _network.Dispose();
         _network.BackgroundWorkAsync().IsCompleted.Should().BeTrue();
         _network.Stop();
-        var asked = _radio.Requests.Count;
+        var asked = _radio.Requests.Length;
         _network.Receive(Device(Meter, sleepy: false, interviewed: false, ZhaClusters.OnOff));
 
         _network.BackgroundWorkAsync().IsCompleted.Should().BeTrue();
@@ -502,6 +514,23 @@ public sealed class ZigbeeNetworkTests : IDisposable
         await SentAsync(0x24, $"0800{seconds:x8}{seconds + 7200:x8}");
     }
 
+    [Fact]
+    public void A_datapoint_of_an_unknown_tuya_model_is_logged_once_with_its_value()
+    {
+        var logger = new RecordingLogger<ZigbeeNetwork>();
+        using var network = Build(logger);
+        network.Receive(Tuya("_TZE200_unheardof", sleepy: true));
+
+        network.Receive(TuyaFrame(0x02, "0001" + "0201000101"));
+        network.Receive(TuyaFrame(0x02, "0002" + "0201000100"));
+        network.Receive(TuyaFrame(0x02, "0003" + "0600000309f6ff"));
+
+        logger.Entries.Where(entry => entry.Message.Contains("not in the table of Tuya models")).Select(entry => entry.Message).Should()
+            .SatisfyRespectively(
+                first => first.Should().Contain("datapoint 2 ").And.EndWith("value 1"),
+                second => second.Should().Contain("datapoint 6 ").And.EndWith("value 09f6ff"));
+    }
+
     [Theory]
     [InlineData("0001")]
     [InlineData("00010102")]
@@ -530,7 +559,7 @@ public sealed class ZigbeeNetworkTests : IDisposable
 
         public RadioStatus? Status { get; } = new(true, null);
 
-        public IReadOnlyList<RadioRequest> Requests => _requests.ToArray();
+        public RadioRequest[] Requests => _requests.ToArray();
 
         public ConcurrentDictionary<string, byte> Silent { get; } = new();
 

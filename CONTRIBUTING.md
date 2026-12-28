@@ -111,7 +111,7 @@ or `@coderabbitai full review` to review the whole change. Its settings live in 
 The `CI` workflow also uploads a SonarQube Cloud analysis when the `SONAR_TOKEN` secret is present, on pull requests and on
 `main`. A pull request from a fork has no secrets and is not analysed; a notice in the run says so. The project uses the
 built-in **Sonar way comprehensive** quality profile. The workflow names the project, and
-`.github/sonarqube/SonarQube.Analysis.xml` holds the coverage settings and the rules the repository turns off. SonarQube Cloud raises only rules scoped to test code in the test
+`.github/sonarqube/SonarQube.Analysis.xml` holds the coverage settings, which leave `tests/` and `tools/` out of coverage, and the rules the repository turns off. SonarQube Cloud raises only rules scoped to test code in the test
 projects.
 
 No method may exceed a cognitive complexity of 15 (S3776). The rule is on in SonarQube Cloud and reports on the pull
