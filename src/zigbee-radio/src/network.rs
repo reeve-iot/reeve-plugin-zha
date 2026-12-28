@@ -2,6 +2,8 @@ use zigbee_host::install_code::aes_mmo_hash;
 use zigbee_host::NetworkSettings;
 use zigbee_primitives::{ExtPanId, Key};
 
+const HIGHEST_PAN_ID: u16 = 0xFFF7;
+
 pub fn settings(key: &str, channel: u8) -> Result<NetworkSettings, String> {
     if key.len() != 32 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("The network key is not 32 hexadecimal characters.".into());
@@ -21,7 +23,7 @@ pub fn settings(key: &str, channel: u8) -> Result<NetworkSettings, String> {
     let mut seed = b"reeve zigbee network identity".to_vec();
     seed.extend_from_slice(&network_key.0);
     let digest = aes_mmo_hash(&seed);
-    let pan_id = u16::from_le_bytes([digest[0], digest[1]]) % 0xFFFE + 1;
+    let pan_id = u16::from_le_bytes([digest[0], digest[1]]) % HIGHEST_PAN_ID + 1;
     let mut identity = [0u8; 8];
     identity.copy_from_slice(&digest[2..10]);
     let extended_pan_id = ExtPanId((u64::from_le_bytes(identity) & 0x7FFF_FFFF_FFFF_FFFF) | 1);
@@ -50,6 +52,14 @@ mod tests {
         let one = settings(KEY, 15).unwrap();
         let other = settings("ff112233445566778899aabbccddee00", 15).unwrap();
         assert_ne!(one.extended_pan_id, other.extended_pan_id);
+    }
+
+    #[test]
+    fn no_key_leads_to_a_reserved_pan_id() {
+        for number in 1..=70_000u32 {
+            let key = format!("{number:032x}");
+            assert!((1..=0xFFF7).contains(&settings(&key, 15).unwrap().pan_id));
+        }
     }
 
     #[test]

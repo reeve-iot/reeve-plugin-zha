@@ -32,12 +32,13 @@ Security fixes go into the newest release. Upgrade to it before reporting a prob
 
 You supply the network key. Reeve passes it to the adapter as an environment variable, and the adapter hands it to the
 radio process the same way. It is never logged, sent in a payload or written to a file by this project. The coordinator
-stores it, as every Zigbee coordinator does. The network's identity, which is public in the air, is derived from the key
-with a one-way function.
+stores it, as every Zigbee coordinator does. A key is used for one network only: a coordinator that lost its network
+gets a new one only with a new key, because the frame counters start again. The network's identity, which is public in
+the air, is derived from the key with a one-way function.
 
 Anyone who holds the key and can hear the network can read and control it. A device that joins without an install code
 receives the key protected only by a publicly known key. Use install codes where the device has one, and pair where
 nobody listens.
 
 An install code you enter is passed to the coordinator and kept in memory only until the device joins or the radio
-process ends.
+process ends. A Texas Instruments coordinator keeps the code in its own memory, also when the pairing is cancelled.

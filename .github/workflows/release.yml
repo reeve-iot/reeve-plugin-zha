@@ -75,7 +75,7 @@ jobs:
 
   pack:
     name: Assemble the image index and the signed plugin artifact
-    needs: [build-image]
+    needs: [ci, build-image]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     environment: release
@@ -134,6 +134,8 @@ jobs:
             | tr -d '\n' > dist/image-index.json
           echo "sha256:$(sha256sum dist/image-index.json | cut -d' ' -f1)" > dist/image-digest.txt
           jq . dist/image-index.json
+      - name: Install the packaging tool
+        run: dotnet tool install Reeve.PluginDev --version "$PLUGINDEV_VERSION" --tool-path "$RUNNER_TEMP/tools"
       - name: Pack and sign the plugin
         env:
           SIGNING_KEY: ${{ secrets.REEVE_PLUGIN_SIGNING_KEY }}
@@ -146,7 +148,6 @@ jobs:
           key="$RUNNER_TEMP/signing-key.pem"
           trap 'rm -f "$key"' EXIT
           (umask 077; printf '%s\n' "$SIGNING_KEY" > "$key")
-          dotnet tool install Reeve.PluginDev --version "$PLUGINDEV_VERSION" --tool-path "$RUNNER_TEMP/tools"
           "$RUNNER_TEMP/tools/reeve-plugindev" pack \
             --project src/Reeve.Plugins.Zha/Reeve.Plugins.Zha.csproj \
             --manifest "$RUNNER_TEMP/reeve-plugin.json" --out "$RUNNER_TEMP/pack-out" \

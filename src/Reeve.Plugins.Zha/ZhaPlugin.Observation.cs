@@ -47,13 +47,19 @@ public sealed partial class ZhaPlugin : IAdapterObservationConsumer, IAdapterObs
 
     private void Observe(DeviceStateMessage message)
     {
-        var sourceId = SourceIdOf(message.ExternalId);
-        if (!_devices.TryGetValue(sourceId, out var tracked)) return;
-        if (ReadFlag(message, ZhaTelemetryKeys.Removed) is not null) _devices.TryRemove(sourceId, out _);
-        if (ReadFlag(message, ZhaTelemetryKeys.Reachable) is { } reachable) tracked.Online = reachable;
-        if (ReadReadings(message) is not { } readings) return;
-        tracked.Readings = readings;
-        tracked.ReadAt = message.Timestamp;
+        foreach (var missing in MissingFrom(message)) missing.Online = false;
+        foreach (var tracked in PartsOf(message))
+        {
+            if (ReadFlag(message, ZhaTelemetryKeys.Removed) is { } requested)
+            {
+                tracked.Online = false;
+                if (requested) _devices.TryRemove(tracked.Profile.Description.SourceId, out _);
+            }
+            if (ReadFlag(message, ZhaTelemetryKeys.Reachable) is { } reachable) tracked.Online = reachable;
+            if (ReadReadings(message) is not { } readings) continue;
+            tracked.Readings = readings;
+            tracked.ReadAt = message.Timestamp;
+        }
     }
 
     public ValueTask OnObservationGapAsync(AdapterObservationGap gap, CancellationToken ct)
@@ -75,8 +81,8 @@ public sealed partial class ZhaPlugin : IAdapterObservationConsumer, IAdapterObs
         lock (_observationGate) incomplete = _incomplete;
         if (_devices.IsEmpty) return ValueTask.FromResult<AdapterObservationCheckpoint?>(null);
 
-        var checkpoint = new ZhaCheckpoint(CheckpointVersion, _devices.ToDictionary(
-            entry => entry.Key, entry => new ZhaObservedDevice(entry.Value.Profile.Device, entry.Value.Readings ?? []), StringComparer.Ordinal));
+        var checkpoint = new ZhaCheckpoint(CheckpointVersion, _devices.Where(entry => entry.Value.Part is null).ToDictionary(
+            entry => entry.Key, entry => new ZhaObservedDevice(entry.Value.Whole, entry.Value.Readings ?? []), StringComparer.Ordinal));
         return ValueTask.FromResult<AdapterObservationCheckpoint?>(
             new AdapterObservationCheckpoint(JsonSerializer.Serialize(checkpoint, ZhaPluginJson.Default.ZhaCheckpoint), !incomplete));
     }
@@ -95,10 +101,10 @@ public sealed partial class ZhaPlugin : IAdapterObservationConsumer, IAdapterObs
         }
         foreach (var observed in checkpoint.Devices.Values)
         {
-            var tracked = Track(observed.Device);
-            if (observed.Readings.Count > 0) tracked.Readings = observed.Readings;
+            foreach (var tracked in Track(observed.Device).Where(_ => observed.Readings.Count > 0)) tracked.Readings = observed.Readings;
         }
-        foreach (var gone in _devices.Keys.Where(sourceId => !checkpoint.Devices.ContainsKey(sourceId)).ToList()) _devices.TryRemove(gone, out _);
+        var kept = checkpoint.Devices.Values.Select(observed => observed.Device.Ieee).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in _devices.Where(entry => !kept.Contains(entry.Value.Whole.Ieee)).Select(entry => entry.Key).ToList()) _devices.TryRemove(gone, out _);
         lock (_observationGate)
         {
             if (_gaps == gaps) _incomplete = false;

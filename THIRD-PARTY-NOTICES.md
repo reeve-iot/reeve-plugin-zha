@@ -27,5 +27,6 @@ The facts in [tuya-models.json](src/Reeve.Adapters.Zha.Contracts/tuya-models.jso
 MIT licence. The file names the version and the definition behind each entry and carries the licence text, which is thus
 embedded in the plugin and in the adapter.
 
-Several operating system packages, among them `busybox`, `apk-tools`, `libstdc++` and `libgcc`, are under the GPL or
-LGPL. They are separate programs and libraries, are shipped unmodified and are not linked into this project's code.
+`libstdc++` and `libgcc` are under the GPL 3.0 with the GCC Runtime Library Exception 3.1, which permits their use by
+programs under any licence. Several other operating system packages, among them `busybox` and `apk-tools`, are under the
+GPL. They are separate programs and libraries, are shipped unmodified and are not linked into this project's code.

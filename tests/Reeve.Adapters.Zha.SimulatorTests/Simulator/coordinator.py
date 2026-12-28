@@ -12,8 +12,17 @@ from ezsp import EmberCoordinator
 from znp import ZStackCoordinator
 
 PORT_RELEASE_SECONDS = 0.1
+
+
+class OldZStackCoordinator(ZStackCoordinator):
+    product = 2
+
+
 COORDINATORS = {
     "z-stack": ZStackCoordinator,
+    "z-stack-3.0": OldZStackCoordinator,
+    "ember-6": lambda devices, storage: EmberCoordinator(devices, storage, 8, (6, 10, 3)),
+    "ember-9": lambda devices, storage: EmberCoordinator(devices, storage, 19, (9, 0, 1)),
     "ember-7": lambda devices, storage: EmberCoordinator(devices, storage, 13, (7, 4, 3)),
     "ember-8": lambda devices, storage: EmberCoordinator(devices, storage, 14, (8, 0, 2)),
 }

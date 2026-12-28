@@ -66,6 +66,9 @@ class Device:
         }
         self.datapoints = {int(number): Datapoint(*definition) for number, definition in spec.get("datapoints", {}).items()}
         self.time = None
+        self.sequence = 0
+        self.heard = -1
+        self.collides = False
         self.told = asyncio.Event()
         self.joined = False
         self.waits = spec.get("waits", False)
@@ -97,6 +100,11 @@ class Network:
         self.permit = False
         self.sequence = 0
         self.write = None
+        self.denied = False
+        self.occupied = False
+        self.muted = False
+        self.changes = 0
+        self.openings = 0
         self.restore()
 
     def restore(self):
@@ -123,15 +131,35 @@ class Network:
 
     def open(self, seconds):
         self.permit = seconds > 0
+        self.openings += 1
         if self.permit:
+            asyncio.get_running_loop().call_later(seconds, self.close, self.openings)
             for device in self.devices:
                 if not device.joined and not device.waits:
                     self.join(device)
+
+    def close(self, opening):
+        if opening == self.openings:
+            self.permit = False
+
+    def hears(self, device):
+        counter = self.count()
+        if counter <= device.heard:
+            return False
+        device.heard = counter
+        return True
+
+    def rejoin(self, device):
+        device.nwk = (device.nwk + 0x0100) & 0xFFF7
+        self.arrived(device, rejoin=True)
+        capabilities = 0x8E if device.router else 0x80
+        self.descriptor_message(device, 0x0013, 1, u16(device.nwk) + u64(device.ieee) + bytes([capabilities]))
 
     def join(self, device):
         if not self.admits(device):
             return False
         device.joined = True
+        device.heard = -1
         self.persist()
         self.arrived(device)
         capabilities = 0x8E if device.router else 0x80
@@ -175,9 +203,14 @@ class Network:
         self.descriptor_message(device, cluster | 0x8000, sequence, answer)
 
     def cluster_frame(self, device, cluster, frame):
+        if not self.hears(device):
+            return
         control = frame[0]
         offset = 3 if control & 0x04 else 1
         sequence, command = frame[offset], frame[offset + 1]
+        if device.collides and cluster in device.clusters and device.clusters[cluster]:
+            device.sequence = (sequence - 1) & 0xFF
+            self.report(device, cluster, min(device.clusters[cluster]))
         body = frame[offset + 2:]
         attributes = device.clusters.get(cluster, {})
         answer = lambda code, data: self.cluster_message(device, cluster, bytes([0x18, sequence, code]) + data)
@@ -266,7 +299,8 @@ class Network:
 
     def report(self, device, cluster, attribute):
         item = device.clusters[cluster][attribute]
-        self.cluster_message(device, cluster, bytes([0x18, 0x70, 0x0A]) + u16(attribute) + bytes([item.kind])
+        device.sequence = (device.sequence + 1) & 0xFF
+        self.cluster_message(device, cluster, bytes([0x18, device.sequence, 0x0A]) + u16(attribute) + bytes([item.kind])
                              + item.encoded())
 
     async def ask_time(self, request):
@@ -279,7 +313,23 @@ class Network:
     def control(self, request):
         action = request["action"]
         if action == "state":
-            return {"running": self.running, "permit": self.permit, "devices": [d.state() for d in self.devices]}
+            return {"changes": self.changes, "running": self.running, "permit": self.permit, "devices": [d.state() for d in self.devices]}
+        if action in ("erase", "move", "deny", "occupy", "rewind", "mute"):
+            if action == "erase":
+                self.erase()
+                self.forget_devices()
+            elif action == "move":
+                self.move()
+            elif action == "rewind":
+                self.rewind()
+            elif action == "occupy":
+                self.occupied = True
+            elif action == "mute":
+                self.muted = True
+            else:
+                self.denied = True
+            self.persist()
+            return {"ok": True}
         device = next(d for d in self.devices if d.ieee == int(request["ieee"], 16))
         if action == "set":
             cluster, attribute = int(request["cluster"], 16), int(request["attribute"], 16)
@@ -298,10 +348,18 @@ class Network:
             self.cluster_message(device, int(request["cluster"], 16), bytes([first, 0x71, request["command"]]) + body)
         elif action == "join":
             return {"ok": self.permit and self.join(device)}
+        elif action == "rejoin":
+            self.rejoin(device)
+        elif action == "collide":
+            device.collides = request["value"]
         elif action == "silent":
             device.silent = request["value"]
         elif action == "refuse":
             device.refuse = request["value"]
         elif action == "leave":
             self.leave(device)
+        elif action == "return":
+            self.leave(device)
+            device.joined = True
+            self.arrived(device, rejoin=True)
         return {"ok": True}

@@ -8,6 +8,7 @@ using Reeve.Contracts.Devices.Canonical;
 using Reeve.PluginAbstractions;
 using Reeve.PluginAbstractions.Actions;
 using Reeve.PluginAbstractions.Diagnostics;
+using Reeve.PluginAbstractions.Repairs;
 
 namespace Reeve.Plugins.Zha;
 
@@ -18,6 +19,8 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     internal static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan InterviewTimeout = TimeSpan.FromSeconds(150);
+    internal static readonly TimeSpan NewNetworkTimeout = TimeSpan.FromSeconds(150);
+    internal const string CoordinatorIssue = "zha.coordinator";
 
     private readonly string _prefix;
     private readonly IPluginHostServices _host;
@@ -48,10 +51,10 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     public bool SupportsRedescribe => true;
 
-    public IReadOnlyCollection<IInstanceActionFlow> InstanceActionFlows => [new PairDeviceFlow(this), new RemoveDeviceFlow(this)];
+    public IReadOnlyCollection<IInstanceActionFlow> InstanceActionFlows => [new PairDeviceFlow(this), new RemoveDeviceFlow(this), new NewNetworkFlow(this)];
 
     internal IReadOnlyList<(string Ieee, string Name)> KnownDevices =>
-        [.. _devices.Values.Select(tracked => (tracked.Profile.Device.Ieee, tracked.Profile.Description.FriendlyName)).OrderBy(device => device.FriendlyName, StringComparer.CurrentCulture)];
+        [.. _devices.Values.Where(tracked => tracked.Part is null).Select(tracked => (tracked.Profile.Device.Ieee, tracked.Profile.Description.FriendlyName)).OrderBy(device => device.FriendlyName, StringComparer.CurrentCulture)];
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -117,7 +120,8 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
         if (reply is { Success: true, PayloadJson: { } payload }
             && JsonSerializer.Deserialize(payload, ZhaPluginJson.Default.ZhaDevice) is { } device)
         {
-            return new RedescribeResult.Described([Track(device).Profile.Description], [], []);
+            Track(device);
+            return new RedescribeResult.Described([_devices[sourceId].Profile.Description], [], []);
         }
         return reply.ErrorCode is ZhaErrorCodes.DeviceTimeout or ZhaErrorCodes.UnknownDevice
             ? new RedescribeResult.Unreachable(reply.Message)
@@ -128,33 +132,67 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
     {
         ArgumentNullException.ThrowIfNull(message);
         if (ReadDevice(message) is not { } device) return;
-        var known = _devices.TryGetValue(SourceIdOf(device.Ieee), out var before) ? before.Profile.Device.Traits : null;
-        var tracked = Track(device);
-        await _host.DeviceEvents.DeviceDiscoveredAsync(tracked.Profile.Description, cancellationToken);
-        if (known is not null && !SameTraits(known, device.Traits)) await PublishStateAsync(tracked, cancellationToken);
+        var known = _devices.TryGetValue(SourceIdOf(device.Ieee), out var before) ? before.Whole.Traits : null;
+        foreach (var tracked in Track(device))
+        {
+            await _host.DeviceEvents.DeviceDiscoveredAsync(tracked.Profile.Description, cancellationToken);
+            if (known is not null && !SameTraits(known, device.Traits)) await PublishStateAsync(tracked, cancellationToken);
+        }
     }
 
-    public Task IngestDeviceStateAsync(DeviceStateMessage message, CancellationToken cancellationToken = default)
+    public async Task IngestDeviceStateAsync(DeviceStateMessage message, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(message);
         if (ReadFlag(message, ZhaTelemetryKeys.CoordinatorReady) is { } ready)
         {
-            return ReportCoordinatorAsync(new CoordinatorReport(ready, ReadText(message, ZhaTelemetryKeys.CoordinatorError)), cancellationToken);
+            await ReportCoordinatorAsync(new CoordinatorReport(ready, ReadText(message, ZhaTelemetryKeys.CoordinatorError), ReadText(message, ZhaTelemetryKeys.CoordinatorProblem)), cancellationToken);
+            foreach (var missing in MissingFrom(message))
+            {
+                missing.Online = false;
+                await _host.DeviceEvents.DeviceAvailabilityChangedAsync(missing.Profile.Description.SourceId, false, cancellationToken);
+            }
+            return;
         }
 
-        var sourceId = SourceIdOf(message.ExternalId);
-        if (!_devices.TryGetValue(sourceId, out var tracked)) return Task.CompletedTask;
-        if (ReadFlag(message, ZhaTelemetryKeys.Removed) is { } requested) return ForgetAsync(sourceId, requested, cancellationToken);
-        if (ReadFlag(message, ZhaTelemetryKeys.Reachable) is { } reachable)
+        var parts = PartsOf(message);
+        if (parts.Count == 0) return;
+        if (ReadFlag(message, ZhaTelemetryKeys.Removed) is { } requested)
         {
-            tracked.Online = reachable;
-            return _host.DeviceEvents.DeviceAvailabilityChangedAsync(sourceId, reachable, cancellationToken);
+            foreach (var part in parts) await ForgetAsync(part.Profile.Description.SourceId, requested, cancellationToken);
+            return;
         }
-        if (ReadText(message, ZhaTelemetryKeys.Event) is { } received) return PublishEventAsync(tracked, received, message.Timestamp, cancellationToken);
-        if (ReadReadings(message) is not { } readings) return Task.CompletedTask;
-        tracked.Readings = readings;
-        tracked.ReadAt = message.Timestamp;
-        return PublishStateAsync(tracked, cancellationToken);
+        if (ReadText(message, ZhaTelemetryKeys.Event) is { } received)
+        {
+            await PublishEventAsync(parts[0], received, message.Timestamp, cancellationToken);
+            return;
+        }
+        var reachable = ReadFlag(message, ZhaTelemetryKeys.Reachable);
+        var readings = ReadReadings(message);
+        foreach (var part in parts)
+        {
+            if (reachable is { } online)
+            {
+                part.Online = online;
+                await _host.DeviceEvents.DeviceAvailabilityChangedAsync(part.Profile.Description.SourceId, online, cancellationToken);
+            }
+            if (readings is null) continue;
+            part.Readings = readings;
+            part.ReadAt = message.Timestamp;
+            await PublishStateAsync(part, cancellationToken);
+        }
+    }
+
+    private List<Tracked> PartsOf(DeviceStateMessage message)
+    {
+        var ieee = message.ExternalId[(message.ExternalId.LastIndexOf(':') + 1)..];
+        return [.. _devices.Values.Where(tracked => tracked.Whole.Ieee == ieee).OrderBy(tracked => tracked.Part ?? 0)];
+    }
+
+    private List<Tracked> MissingFrom(DeviceStateMessage message)
+    {
+        if (ReadText(message, ZhaTelemetryKeys.KnownDevices) is not { } text) return [];
+        var known = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        return [.. _devices.Values.Where(tracked => tracked.Online != false && !known.Contains(tracked.Whole.Ieee))];
     }
 
     private async Task PublishStateAsync(Tracked tracked, CancellationToken cancellationToken)
@@ -180,15 +218,21 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
 
     private async Task ForgetAsync(string sourceId, bool requested, CancellationToken cancellationToken)
     {
-        _devices.TryRemove(sourceId, out _);
-        if (requested) await _host.DeviceEvents.DeviceRemovedAsync(sourceId, cancellationToken);
-        else await _host.DeviceEvents.DeviceAvailabilityChangedAsync(sourceId, false, cancellationToken);
+        if (requested)
+        {
+            _devices.TryRemove(sourceId, out _);
+            await _host.DeviceEvents.DeviceRemovedAsync(sourceId, cancellationToken);
+            return;
+        }
+        if (_devices.TryGetValue(sourceId, out var tracked)) tracked.Online = false;
+        await _host.DeviceEvents.DeviceAvailabilityChangedAsync(sourceId, false, cancellationToken);
     }
 
     private async Task ReportCoordinatorAsync(CoordinatorReport report, CancellationToken cancellationToken)
     {
         _coordinator = report;
         _session = WorkloadSessionOwnership.Local;
+        await ReportIssueAsync(report, cancellationToken);
         if (report.Ready) return;
         foreach (var (sourceId, tracked) in _devices)
         {
@@ -197,15 +241,36 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
         }
     }
 
-    private Tracked Track(ZhaDevice device)
+    private Task ReportIssueAsync(CoordinatorReport report, CancellationToken cancellationToken) => report.Problem is { } problem
+        ? _host.IssueRegistry.RaiseIssueAsync(CoordinatorIssue, IssueSeverity.Error, report.Error ?? "The Zigbee coordinator is not available.", FixHint(problem), null, null, cancellationToken)
+        : report.Ready ? _host.IssueRegistry.ClearIssueAsync(CoordinatorIssue, cancellationToken) : Task.CompletedTask;
+
+    private static string FixHint(string problem) => problem switch
+    {
+        ZhaCoordinatorProblems.NetworkLost => "Connect the former coordinator, or enter a new network key and run the action \"Start a new Zigbee network\".",
+        ZhaCoordinatorProblems.NetworkKey => "Enter the former network key in the parameters of the Zigbee adapter. For a new network, enter a new one and run the action \"Start a new Zigbee network\".",
+        ZhaCoordinatorProblems.FrameCounter => "Wait until the counter has passed its former value, or start a new Zigbee network with a new network key.",
+        ZhaCoordinatorProblems.ChangedKey => "Erase the network with the coordinator's own tool, enter a new network key and run the action \"Start a new Zigbee network\".",
+        ZhaCoordinatorProblems.ForeignNetwork => "Enter the key of the network the coordinator runs, or connect another coordinator.",
+        _ => "Restore the volume of the Zigbee adapter from a copy.",
+    };
+
+    private List<Tracked> Track(ZhaDevice device)
     {
         var sourceId = SourceIdOf(device.Ieee);
-        var profile = ZhaDeviceProfile.Of(device, sourceId);
-        return _devices.AddOrUpdate(sourceId, _ => new Tracked(profile), (_, tracked) =>
+        var parts = ZhaDevices.PartsOf(device).Select(part =>
         {
-            tracked.Profile = profile;
-            return tracked;
-        });
+            var id = part.Endpoint is { } endpoint ? $"{sourceId}_ep{endpoint}" : sourceId;
+            var name = part.Endpoint is { } number ? $"{ZhaDevices.NameOf(device)} ({number})" : null;
+            var profile = ZhaDeviceProfile.Of(part.Device, id, name);
+            return _devices.AddOrUpdate(id, _ => new Tracked(profile, device, part.Endpoint), (_, tracked) =>
+            {
+                tracked.Profile = profile;
+                tracked.Whole = device;
+                return tracked;
+            });
+        }).ToList();
+        return parts;
     }
 
     private string SourceIdOf(string externalId) => ZhaExternalIds.Of(_prefix, externalId[(externalId.LastIndexOf(':') + 1)..]);
@@ -252,6 +317,7 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
                 (PluginHealthStatus.Unknown, "Another backend replica holds the session of the Zigbee adapter and reports its coordinator."),
             { Coordinator: null } => (PluginHealthStatus.Unknown, "Waiting for the Zigbee adapter to report its coordinator."),
             { Coordinator: { Ready: false } report } => (PluginHealthStatus.Unhealthy, $"The Zigbee coordinator is not available. {report.Error}"),
+            { Coordinator: { Error: { } notice } } => (PluginHealthStatus.Degraded, notice),
             _ => (PluginHealthStatus.Healthy, "The Zigbee coordinator is connected."),
         };
         return new PluginHealthReport(status, message, Time.GetUtcNow());
@@ -263,16 +329,20 @@ public sealed partial class ZhaPlugin : IInputPlugin, IPluginDiagnostics, IAdapt
             ["adapterOnline"] = _session is WorkloadSessionOwnership.Local or WorkloadSessionOwnership.Remote,
             ["coordinatorReady"] = _coordinator?.Ready,
             ["deviceIdPrefix"] = _prefix,
-            ["knownDeviceCount"] = _devices.Count,
+            ["knownDeviceCount"] = KnownDevices.Count,
             ["commandPermissionGranted"] = _sender is not null,
         });
 
     internal sealed record AdapterReply(bool Success, string? ErrorCode, string Message, string? PayloadJson);
 
-    private sealed record CoordinatorReport(bool Ready, string? Error);
+    private sealed record CoordinatorReport(bool Ready, string? Error, string? Problem);
 
-    private sealed class Tracked(ZhaDeviceProfile profile)
+    private sealed class Tracked(ZhaDeviceProfile profile, ZhaDevice whole, int? part)
     {
+        public ZhaDevice Whole { get; set; } = whole;
+
+        public int? Part { get; } = part;
+
         public ZhaDeviceProfile Profile { get; set; } = profile;
 
         public Dictionary<string, double>? Readings { get; set; }

@@ -11,6 +11,7 @@ internal sealed class Pairing(TimeProvider time)
     private ZhaPairingStatus _status = new(ZhaPairingPhases.Idle);
     private long _joinedAt;
     private bool _open;
+    private ZhaPairingStatus? _returned;
 
     public bool TryStart(string flowId)
     {
@@ -19,6 +20,7 @@ internal sealed class Pairing(TimeProvider time)
             if (IsRunning(Current())) return false;
             _flowId = flowId;
             _open = false;
+            _returned = null;
             _status = new ZhaPairingStatus(ZhaPairingPhases.Waiting);
             return true;
         }
@@ -50,7 +52,8 @@ internal sealed class Pairing(TimeProvider time)
         lock (_gate)
         {
             if (!_open || _status.Phase != ZhaPairingPhases.Waiting) return;
-            _status = new ZhaPairingStatus(ZhaPairingPhases.Failed, Message: "No device joined while the network was open.");
+            _joinedAt = time.GetTimestamp();
+            _status = _returned ?? new ZhaPairingStatus(ZhaPairingPhases.Failed, Message: "No device joined while the network was open.");
         }
     }
 
@@ -65,11 +68,28 @@ internal sealed class Pairing(TimeProvider time)
         }
     }
 
+    public bool Returned(string ieee)
+    {
+        lock (_gate)
+        {
+            if (_status.Phase != ZhaPairingPhases.Waiting) return false;
+            _returned = new ZhaPairingStatus(ZhaPairingPhases.Interviewing, ieee);
+            return true;
+        }
+    }
+
     public void InterviewFailed(string ieee, string message) => MoveFrom(ZhaPairingPhases.Interviewing, ieee,
         new ZhaPairingStatus(ZhaPairingPhases.Interviewing, ieee, Message: message));
 
-    public void Interviewed(string ieee, string? name) => MoveFrom(ZhaPairingPhases.Interviewing, ieee,
-        new ZhaPairingStatus(ZhaPairingPhases.Paired, ieee, name));
+    public void Interviewed(string ieee, string? name)
+    {
+        var paired = new ZhaPairingStatus(ZhaPairingPhases.Paired, ieee, name);
+        MoveFrom(ZhaPairingPhases.Interviewing, ieee, paired);
+        lock (_gate)
+        {
+            if (_returned?.Ieee == ieee) _returned = paired;
+        }
+    }
 
     public void Interrupted(string message)
     {

@@ -35,6 +35,17 @@ public sealed class CommandTests
             .Should().Equal("1/0300 move_to_color 32768,16384,0");
 
     [Fact]
+    public void A_lamp_that_knows_only_hue_and_saturation_shows_and_takes_colours()
+    {
+        var lamp = Device(Endpoint(1, 0x0102, [ZhaClusters.OnOff, ZhaClusters.Level, ZhaClusters.Color])).With(("1/0300/400a", 0x01));
+
+        Translate(lamp, DeviceType.Light, DeviceCommandValue.Color("light.color", new ColorValue(0, 255, 0))).Should().Equal("1/0300 move_to_hue_and_saturation 85,254,0");
+        var color = lamp.Read<LightDevice>(("1/0006/0000", 1), ("1/0300/0000", 169), ("1/0300/0001", 254), ("1/0300/0008", 0)).Color!;
+        (color.Red, color.Blue).Should().Be((0, 255));
+        color.Green.Should().BeLessThan(5);
+    }
+
+    [Fact]
     public void A_channel_command_reaches_its_own_endpoint()
     {
         var relays = Device(Endpoint(1, 0x0002, [ZhaClusters.OnOff]), Endpoint(3, 0x0002, [ZhaClusters.OnOff]));

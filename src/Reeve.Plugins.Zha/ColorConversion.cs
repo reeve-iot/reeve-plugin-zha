@@ -29,6 +29,26 @@ internal static class ColorConversion
         return sum <= 0 ? (0.3127, 0.3290) : (bigX / sum, bigY / sum);
     }
 
+    public static (byte Red, byte Green, byte Blue) FromHue(double hue, double saturation)
+    {
+        var strength = saturation / 100;
+        byte Channel(double offset)
+        {
+            var position = (offset + hue / 60) % 6;
+            return (byte)Math.Round(255 * (1 - strength * Math.Clamp(Math.Min(position, 4 - position), 0, 1)));
+        }
+        return (Channel(5), Channel(3), Channel(1));
+    }
+
+    public static (double Hue, double Saturation) ToHue(byte red, byte green, byte blue)
+    {
+        double highest = Math.Max(red, Math.Max(green, blue));
+        var spread = highest - Math.Min(red, Math.Min(green, blue));
+        if (spread == 0) return (0, 0);
+        var sector = highest == red ? (green - blue) / spread : highest == green ? 2 + (blue - red) / spread : 4 + (red - green) / spread;
+        return ((sector * 60 + 360) % 360, spread / highest * 100);
+    }
+
     private static byte Encode(double linear) =>
         (byte)Math.Round(255 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * Math.Pow(linear, 1 / 2.4) - 0.055));
 

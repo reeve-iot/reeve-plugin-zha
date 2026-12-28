@@ -36,20 +36,37 @@ The adapter runs as root because it opens the serial device.
 The key names and protects the network. The adapter derives the network's identity from it, so the same key always opens
 the same network, also after the adapter's volume is lost.
 
-- With an empty coordinator, the adapter forms a new network.
+- At the first start with an empty coordinator, the adapter forms a new network. It never does so again by itself.
 - With a coordinator that runs the network of this key, it continues that network.
+- With a coordinator that has lost the network, it changes nothing and says so. See
+  [a lost or replaced coordinator](#a-lost-or-replaced-coordinator).
 - With a coordinator that runs any other network, it changes nothing and reports the network it found. This protects a
-  network of Zigbee2MQTT, ZHA or deCONZ from being erased. To use such a coordinator here, reset it with its own tool
-  first; its devices must then be paired again.
+  network of Zigbee2MQTT, ZHA or deCONZ from being erased. To use such a coordinator here, erase
+  its network with its own tool first. Every device of that network then stops working until it is paired again.
 
-Changing the key is therefore the same as starting a new network. Trivial and well-known keys are refused.
+A new key does not change the key of a running network. It belongs to a new network, which starts only when you confirm
+it. Use every key for one network only. Trivial and well-known keys are refused.
 
 Only one program can use a coordinator at a time. Stop any other one before you deploy the adapter.
+
+### A lost or replaced coordinator
+
+A firmware update can erase the memory of a coordinator, and another coordinator does not have the network. If you still
+have the former coordinator with its memory, connect it again. Otherwise start a new network:
+
+1. Create a new network key and enter it in the parameters of the workload **Zigbee adapter**. The former key is
+   refused, because reusing it with a new network would weaken its encryption.
+2. Choose **Start a new Zigbee network** and confirm it.
+3. Reset each device and pair it again. It keeps its identity in Reeve.
+4. Remove the devices you do not pair again: open the device in Reeve and choose **Remove device**.
+
+If the volume `data` is lost together with the coordinator's memory, the adapter cannot know that the key was used. Enter
+a new key in that case too.
 
 ## Pairing a device
 
 1. Choose **Add a Zigbee device** and how long the network stays open. If the device has an install code printed on it,
-   enter the code and the IEEE address next to it.
+   enter the code and the IEEE address next to it; then only that device may join.
 2. Put the device into pairing mode as its manual describes. Keep a battery device awake by pressing its button until
    the action ends.
 3. The device appears in Reeve when it has answered every question. The network closes as soon as the first device has
@@ -75,7 +92,8 @@ To pair a device again that Reeve knows already, reset it and use the same actio
 device is broken or gone, choose to remove it even if it does not answer. A device removed that way still holds the
 network key; if somebody could use it, start a new network with a new key.
 
-A device that leaves by itself, for example because it was reset, becomes unavailable in Reeve but is not deleted.
+A device that says it leaves, for example because it was reset, becomes unavailable in Reeve but is not deleted. If it
+reports again, it is available again.
 
 ## Availability
 
@@ -88,17 +106,18 @@ A device that leaves by itself, for example because it was reset, becomes unavai
 ## Data and backup
 
 The volume `data` holds `devices.json`, the list of devices, `devices.previous.json`, its copy from the last start, and
-`traits.json`, scales and abilities the devices reported. None of them holds a key.
+`traits.json`, scales and abilities the devices reported. `network.json` says which network was formed. None of them holds a key.
 
 | Lost | Consequence |
 |---|---|
 | The adapter, or an update of it | None. |
 | The volume `data` | The network continues, but the adapter does not know its devices. Pair each of them again; they keep their identity. |
-| The coordinator, or its memory | The coordinator holds the network. With another one, pair every device again; they keep their identity. |
+| The coordinator, or its memory | The coordinator holds the network. See [a lost or replaced coordinator](#a-lost-or-replaced-coordinator). |
 | The network key | The adapter cannot open the network any more. |
 
-If `devices.json` is empty, the adapter refuses to start and says so, instead of forgetting every device. Copy
-`devices.previous.json` over it.
+If `devices.json` is damaged or missing, or `network.json` cannot be read, the adapter refuses to start and says so,
+instead of forgetting every device. To repair the list, copy `devices.previous.json` to `devices.json` in the volume. For
+`network.json`, restore the volume from a copy.
 
 ## Problems
 
@@ -107,6 +126,11 @@ If `devices.json` is empty, the adapter refuses to start and says so, instead of
 | `No Zigbee coordinator answered` | Wrong port or address, unsupported firmware, or another program uses the port. |
 | `The coordinator's firmware is not supported` | The message names the firmware found and the supported ones. Update the coordinator or use another one. |
 | `The coordinator already runs another Zigbee network` | See [the network key](#the-network-key). |
+| `The coordinator reports no network` | See [a lost or replaced coordinator](#a-lost-or-replaced-coordinator). |
+| `The adapter's stored data cannot be used` | The message names the file. See [data and backup](#data-and-backup). |
+| `The coordinator's frame counter is lower than before` | An old backup was restored to the coordinator. Devices ignore it until the counter has passed its former value. If they do not come back, [start a new network](#a-lost-or-replaced-coordinator). |
+| `The coordinator runs the network of this plugin with another network key` | Another program changed the key. Erase the network with the coordinator's own tool, then [start a new network](#a-lost-or-replaced-coordinator). |
+| `The network key is not the one of the network` | Enter the former key, or start a new network as described there. |
 | `Neither a serial port nor a network address`, `Both a serial port and a network address` | Fill in exactly one of them. |
 | `The coordinator at … cannot be reached` | The path or address is wrong, or the coordinator has no power. |
 | `The network key is not 32 hexadecimal characters` | Enter the key again. |

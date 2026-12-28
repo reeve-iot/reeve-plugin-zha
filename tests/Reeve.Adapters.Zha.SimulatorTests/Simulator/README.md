@@ -59,6 +59,9 @@ its origin in single fields. These layouts, and the status values of protocol 13
 simulator follows the driver: `leaveNetwork` takes one byte of options, `secManExportKey` answers with the context as well,
 and the APS frame carries no radius.
 
+A network that `formNetwork` has just started counts its frames without storing the counter, so a reset sends it back;
+once `networkInit` has resumed the network, the counter is kept. This follows the description in `zigbee-host` (MIT).
+
 ## ASH
 
 The framing follows Silicon Labs' UART Gateway Protocol Reference (UG101) as the zigbee-herdsman driver quotes it: control

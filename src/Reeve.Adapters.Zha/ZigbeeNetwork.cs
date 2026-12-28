@@ -30,6 +30,7 @@ internal sealed class ZigbeeNetwork(
     internal static readonly TimeSpan MainsSilence = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan SleepySilence = TimeSpan.FromHours(25);
     internal static readonly TimeSpan RetryPause = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan CommandTime = TimeSpan.FromSeconds(40);
     internal static readonly TimeSpan ConfirmationWait = TimeSpan.FromSeconds(10);
     internal static readonly TimeSpan InterviewWait = TimeSpan.FromMinutes(2);
 
@@ -46,6 +47,7 @@ internal sealed class ZigbeeNetwork(
     private readonly ConcurrentDictionary<Task, byte> _work = new();
     private readonly CancellationTokenSource _stopping = new();
     private long _sequence;
+    private volatile int _expected = int.MaxValue;
 
     public Pairing Pairing { get; } = new(time);
 
@@ -71,6 +73,11 @@ internal sealed class ZigbeeNetwork(
             case RadioFrame { Cluster: ZhaClusters.Tuya } frame:
                 if (_devices.TryGetValue(frame.Ieee, out var sender)) ReceiveTuya(sender, frame);
                 break;
+            case RadioStarted started:
+                _expected = started.Devices;
+                if (!started.Formed) break;
+                foreach (var ieee in _devices.Keys) Forget(ieee);
+                break;
             case RadioSeen seen:
                 if (!_devices.TryGetValue(seen.Ieee, out var device)) break;
                 MarkHeard(device);
@@ -83,7 +90,11 @@ internal sealed class ZigbeeNetwork(
                 Pairing.Opened();
                 break;
             case RadioJoined joined:
-                if (Pairing.Joined(joined.Ieee) && _devices.TryGetValue(joined.Ieee, out var known))
+                var returned = _devices.TryGetValue(joined.Ieee, out var known);
+                var hadLeft = known?.HasLeft == true;
+                if (known is not null) MarkHeard(known);
+                if (joined.Rejoin == true) break;
+                if ((returned && !hadLeft && joined.Rejoin is null ? Pairing.Returned(joined.Ieee) : Pairing.Joined(joined.Ieee)) && known is not null)
                 {
                     RunInBackground(known, () => radio.RequestAsync(new RadioRequest(0, "interview", known.Ieee), _stopping.Token));
                 }
@@ -93,7 +104,12 @@ internal sealed class ZigbeeNetwork(
                 Complete(failed.Ieee, new CommandOutcome(ZhaErrorCodes.DeviceTimeout, $"The device did not answer: {failed.Message}."));
                 break;
             case RadioLeft left:
-                Forget(left.Ieee);
+                if (!_devices.TryGetValue(left.Ieee, out var gone)) break;
+                gone.HasLeft = true;
+                SetReachable(gone, false);
+                break;
+            case RadioRemoved removed:
+                Forget(removed.Ieee);
                 break;
         }
     }
@@ -119,7 +135,12 @@ internal sealed class ZigbeeNetwork(
             states.AddRange(known.Where(device => device.Reachable is not null)
                 .Select(device => ReachabilityMessage(device.Ieee, device.Reachable!.Value)));
         }
-        if (status is not null) states.Add(StatusMessage(status));
+        if (status is not null)
+        {
+            var message = StatusMessage(status);
+            if (status.Ready && known.Count >= _expected) message.Telemetry[ZhaTelemetryKeys.KnownDevices] = string.Join(' ', known.Select(device => device.Ieee));
+            states.Add(message);
+        }
         return new SnapshotPayload([.. known.Select(DescriptionMessage)], states);
     }
 
@@ -152,19 +173,35 @@ internal sealed class ZigbeeNetwork(
     public async Task<CommandOutcome> SendAsync(ZhaDeviceCommand command, CancellationToken cancellationToken)
     {
         if (!_devices.TryGetValue(command.Ieee, out var device)) return UnknownDevice(command.Ieee);
+        using var over = new CancellationTokenSource(CommandTime, time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, over.Token);
+        try
+        {
+            return await SendStepsAsync(device, command, time.GetTimestamp(), either.Token);
+        }
+        catch (OperationCanceledException) when (over.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return Refusal(new RadioFailure("timeout", string.Empty));
+        }
+    }
+
+    private async Task<CommandOutcome> SendStepsAsync(Known device, ZhaDeviceCommand command, long startedAt, CancellationToken cancellationToken)
+    {
         await device.Commands.WaitAsync(cancellationToken);
         try
         {
             foreach (var step in command.Steps)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                var within = (CommandTime - time.GetElapsedTime(startedAt)).TotalSeconds;
                 if (step is { Cluster: ZhaClusters.Tuya, Attribute: { } dp, DataType: { } dataType, Values: [var value] })
                 {
-                    if (await SetTuyaAsync(device, step.Endpoint, dp, dataType, value, cancellationToken) is { } failure) return failure;
+                    if (await SetTuyaAsync(device, step.Endpoint, dp, dataType, value, within, cancellationToken) is { } failure) return failure;
                     continue;
                 }
                 var request = step.Command is { } name
-                    ? new RadioRequest(0, "command", device.Ieee, step.Endpoint, step.Cluster, name, step.Values)
-                    : new RadioRequest(0, "write", device.Ieee, step.Endpoint, step.Cluster, Attribute: step.Attribute, Value: step.Values.FirstOrDefault());
+                    ? new RadioRequest(0, "command", device.Ieee, step.Endpoint, step.Cluster, name, step.Values, Within: within)
+                    : new RadioRequest(0, "write", device.Ieee, step.Endpoint, step.Cluster, Attribute: step.Attribute, Value: step.Values.FirstOrDefault(), Within: within);
                 var response = await radio.RequestAsync(request, cancellationToken);
                 if (response.Error is { } error) return Refusal(error);
                 MarkHeard(device);
@@ -188,6 +225,9 @@ internal sealed class ZigbeeNetwork(
         { Action: ZhaControlActions.StopPairing, FlowId: { } flow } => await StopPairingAsync(flow, cancellationToken),
         { Action: ZhaControlActions.Remove, Ieee: { } ieee } => await RemoveAsync(ieee, control.Force == true, cancellationToken),
         { Action: ZhaControlActions.Interview, Ieee: { } ieee } => await InterviewAsync(ieee, cancellationToken),
+        { Action: ZhaControlActions.NewNetwork } => await radio.StartNewNetworkAsync(cancellationToken) is { } refusal
+            ? new CommandOutcome(ZhaErrorCodes.CoordinatorUnavailable, refusal)
+            : CommandOutcome.Done,
         _ => new CommandOutcome(ZhaErrorCodes.InvalidRequest, $"The adapter cannot carry out '{control.Action}' with these values."),
     };
 
@@ -198,16 +238,22 @@ internal sealed class ZigbeeNetwork(
             return new CommandOutcome(ZhaErrorCodes.PairingRunning, "Another pairing is running. Finish or cancel it first.");
         }
 
-        RadioFailure? error = null;
-        if (control is { InstallCode: { } code, Ieee: { } ieee })
+        var opened = false;
+        try
         {
-            error = (await radio.RequestAsync(new RadioRequest(0, "installCode", ieee, Code: code), cancellationToken)).Error;
+            var response = await radio.RequestAsync(
+                new RadioRequest(0, "permit", control.Ieee, Code: control.InstallCode, Seconds: Math.Clamp(control.Seconds ?? 120, 1, LongestPairing)), cancellationToken);
+            opened = response.Error is null;
+            return response.Error is { } error ? Refusal(error) : CommandOutcome.Done;
         }
-        error ??= (await radio.RequestAsync(new RadioRequest(0, "permit", Seconds: Math.Clamp(control.Seconds ?? 120, 1, LongestPairing)), cancellationToken)).Error;
-        if (error is null) return CommandOutcome.Done;
-
-        Pairing.TryStop(flow);
-        return Refusal(error);
+        finally
+        {
+            if (!opened)
+            {
+                Pairing.TryStop(flow);
+                await radio.RequestAsync(new RadioRequest(0, "permit", Seconds: 0), _stopping.Token);
+            }
+        }
     }
 
     private async Task<CommandOutcome> StopPairingAsync(string flow, CancellationToken cancellationToken)
@@ -219,13 +265,16 @@ internal sealed class ZigbeeNetwork(
 
     private async Task<CommandOutcome> RemoveAsync(string ieee, bool force, CancellationToken cancellationToken)
     {
-        if (!_devices.ContainsKey(ieee)) return UnknownDevice(ieee);
+        var described = _devices.ContainsKey(ieee);
         _removing[ieee] = 0;
         try
         {
             var response = await radio.RequestAsync(new RadioRequest(0, "remove", ieee, Force: force), cancellationToken);
-            if (response.Error is { } error) return Refusal(error);
+            if (response.Error is { } error && !(force && error.Code == "unknown_device")) return Refusal(error);
             Forget(ieee);
+            if (described) return CommandOutcome.Done;
+            traits.Forget(ieee);
+            Publisher?.Publish(Message(ieee, ZhaTelemetryKeys.Removed, true));
             return CommandOutcome.Done;
         }
         finally
@@ -262,6 +311,7 @@ internal sealed class ZigbeeNetwork(
     {
         var device = _devices.GetOrAdd(description.Ieee, ieee => new Known(ieee, description, time.GetTimestamp()));
         device.Description = description;
+        Publisher?.Publish(DescriptionMessage(device));
         if (interviewed)
         {
             MarkHeard(device);
@@ -270,7 +320,6 @@ internal sealed class ZigbeeNetwork(
         {
             SetReachable(device, true);
         }
-        Publisher?.Publish(DescriptionMessage(device));
         RunInBackground(device, async () =>
         {
             if (interviewed && TuyaEndpoint(description) is not null)
@@ -325,11 +374,7 @@ internal sealed class ZigbeeNetwork(
         {
             var response = await radio.RequestAsync(
                 new RadioRequest(0, "read", device.Ieee, endpoint, cluster, Attributes: Attributes.State[cluster]), _stopping.Token);
-            if (response.Values is { } values)
-            {
-                Record(device.Ieee, endpoint, cluster, values);
-            }
-            else if (response.Error is { Code: "timeout" or "undelivered" })
+            if (response.Error is { Code: "timeout" or "undelivered" })
             {
                 if (!device.Description.Sleepy) SetReachable(device, false);
                 return;
@@ -356,17 +401,17 @@ internal sealed class ZigbeeNetwork(
         if (response.Error is { Code: "timeout" or "undelivered" } && !device.Description.Sleepy) SetReachable(device, false);
     }
 
-    private Task<RadioResponse> SendTuyaAsync(Known device, int endpoint, int command, byte[] payload, CancellationToken cancellationToken) =>
-        radio.RequestAsync(new RadioRequest(0, "send", device.Ieee, endpoint, ZhaClusters.Tuya, Command: command, Payload: Convert.ToHexStringLower(payload)), cancellationToken);
+    private Task<RadioResponse> SendTuyaAsync(Known device, int endpoint, int command, byte[] payload, CancellationToken cancellationToken, double? within = null) =>
+        radio.RequestAsync(new RadioRequest(0, "send", device.Ieee, endpoint, ZhaClusters.Tuya, Command: command, Payload: Convert.ToHexStringLower(payload), Within: within), cancellationToken);
 
-    private async Task<CommandOutcome?> SetTuyaAsync(Known device, int endpoint, int dp, int dataType, double value, CancellationToken cancellationToken)
+    private async Task<CommandOutcome?> SetTuyaAsync(Known device, int endpoint, int dp, int dataType, double value, double within, CancellationToken cancellationToken)
     {
         var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         device.Expected = new Expectation(dp, value, confirmed);
         try
         {
             var payload = TuyaFrames.Set(device.NextSequence(), dp, dataType, value);
-            var response = await SendTuyaAsync(device, endpoint, TuyaFrames.Request, payload, cancellationToken);
+            var response = await SendTuyaAsync(device, endpoint, TuyaFrames.Request, payload, cancellationToken, within);
             if (response.Error is { } error) return Refusal(error);
             await confirmed.Task.WaitAsync(ConfirmationWait, time, cancellationToken);
             return null;
@@ -471,6 +516,7 @@ internal sealed class ZigbeeNetwork(
     {
         device.HeardAt = time.GetTimestamp();
         device.Heard = true;
+        device.HasLeft = false;
         SetReachable(device, true);
         if (time.GetElapsedTime(device.TraitsAskedAt) > RetryPause && MissingTraits(device).Count > 0)
         {
@@ -581,6 +627,7 @@ internal sealed class ZigbeeNetwork(
     {
         var message = Message(ZhaExternalIds.CoordinatorSuffix, ZhaTelemetryKeys.CoordinatorReady, status.Ready);
         if (status.Error is { } error) message.Telemetry[ZhaTelemetryKeys.CoordinatorError] = error;
+        if (status.Problem is { } problem) message.Telemetry[ZhaTelemetryKeys.CoordinatorProblem] = problem;
         return message;
     }
 
@@ -613,6 +660,8 @@ internal sealed class ZigbeeNetwork(
         public bool? Reachable { get; set; }
 
         public bool Heard { get; set; }
+
+        public bool HasLeft { get; set; }
 
         public long HeardAt { get; set; } = now;
 

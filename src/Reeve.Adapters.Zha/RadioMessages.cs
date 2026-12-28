@@ -19,7 +19,8 @@ internal sealed record RadioRequest(
     string? Code = null,
     bool? Force = null,
     int? Command = null,
-    string? Payload = null);
+    string? Payload = null,
+    double? Within = null);
 
 internal sealed record RadioFailure(string Code, string Message);
 
@@ -32,6 +33,8 @@ internal sealed record RadioDescription(
 [JsonDerivedType(typeof(RadioPermit), "permit")]
 [JsonDerivedType(typeof(RadioJoined), "joined")]
 [JsonDerivedType(typeof(RadioLeft), "left")]
+[JsonDerivedType(typeof(RadioRemoved), "removed")]
+[JsonDerivedType(typeof(RadioNotice), "notice")]
 [JsonDerivedType(typeof(RadioInterviewFailed), "interviewFailed")]
 [JsonDerivedType(typeof(RadioDevice), "device")]
 [JsonDerivedType(typeof(RadioAttributes), "attributes")]
@@ -41,15 +44,19 @@ internal sealed record RadioDescription(
 [JsonDerivedType(typeof(RadioResponse), "response")]
 internal record RadioEvent;
 
-internal sealed record RadioStarted(string Coordinator, string Kind, string Firmware, int Channel, bool Formed) : RadioEvent;
+internal sealed record RadioStarted(string Coordinator, string Kind, string Firmware, int Channel, bool Formed, int Devices = 0) : RadioEvent;
 
-internal sealed record RadioFailed(string Message) : RadioEvent;
+internal sealed record RadioFailed(string Message, string? Code = null) : RadioEvent;
 
 internal sealed record RadioPermit(int Seconds) : RadioEvent;
 
-internal sealed record RadioJoined(string Ieee) : RadioEvent;
+internal sealed record RadioJoined(string Ieee, bool? Rejoin = null) : RadioEvent;
 
 internal sealed record RadioLeft(string Ieee) : RadioEvent;
+
+internal sealed record RadioRemoved(string Ieee) : RadioEvent;
+
+internal sealed record RadioNotice(string? Code = null, string? Message = null) : RadioEvent;
 
 internal sealed record RadioInterviewFailed(string Ieee, string Message) : RadioEvent;
 

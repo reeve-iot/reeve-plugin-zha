@@ -161,7 +161,7 @@ class EmberCoordinator(Network):
         self.version = version
         self.release = release
         self.link = SerialLink(self.receive, self.restart)
-        self.link.write = lambda data: self.write and self.write(data)
+        self.link.write = lambda data: self.write and not self.muted and self.write(data)
         self.commands = {
             0x0002: self.add_endpoint, 0x0010: self.set_concentrator, 0x0015: self.set_manufacturer_code,
             0x0017: self.network_init, 0x0018: self.network_state, 0x001E: self.form_network,
@@ -173,18 +173,38 @@ class EmberCoordinator(Network):
             0x00B1: self.clear_keys, 0x010F: self.export_link_key, 0x0111: self.import_transient_key,
             0x0114: self.export_key, 0x0116: self.get_key_info,
         }
+        self.stored_counter = 0
         self.restart()
         super().__init__(devices, storage)
 
     def load(self, memory):
         self.parameters = bytes.fromhex(memory.get("parameters", ""))
         self.key = bytes.fromhex(memory.get("key", ""))
+        self.counter = self.stored_counter = memory.get("counter", 0)
 
     def save(self):
-        return {"parameters": self.parameters.hex(), "key": self.key.hex()}
+        return {"parameters": self.parameters.hex(), "key": self.key.hex(), "counter": self.stored_counter}
+
+    def erase(self):
+        self.parameters = self.key = b""
+        self.counter = self.stored_counter = 0
+
+    def count(self):
+        self.counter += 1
+        if self.resumed:
+            self.stored_counter = self.counter
+        return self.counter
+
+    def rewind(self):
+        self.counter = self.stored_counter = 0
+
+    def move(self):
+        self.parameters = self.parameters[:8] + bytes(byte ^ 0x5A for byte in self.parameters[8:10]) + self.parameters[10:]
 
     def restart(self):
         self.running = False
+        self.resumed = False
+        self.counter = self.stored_counter
         self.permit = False
         self.latest = 0
         self.negotiated = False
@@ -253,8 +273,10 @@ class EmberCoordinator(Network):
 
     def network_init(self, reader):
         reader.take(2)
-        if not self.parameters:
+        denied, self.denied = self.denied, False
+        if not self.parameters or denied:
             return self.status(NOT_JOINED)
+        self.resumed = True
         self.after.append(self.start)
         return self.status(OK)
 
@@ -266,6 +288,7 @@ class EmberCoordinator(Network):
         return bytes([2 if self.running else 0])
 
     def set_security(self, reader):
+        self.changes += 1
         bitmask = reader.number(2)
         reader.take(16)
         key = reader.take(16)
@@ -288,9 +311,10 @@ class EmberCoordinator(Network):
     def leave_network(self, reader):
         if self.version >= FIRST_SL_STATUS_VERSION:
             reader.take(1)
+        self.changes += 1
         if not self.running:
             return self.status(INVALID_STATE)
-        self.parameters = self.key = b""
+        self.erase()
         self.running = False
         self.persist()
         self.after.append(lambda: self.callback(0x0019, self.status(NETWORK_DOWN)))
@@ -307,8 +331,8 @@ class EmberCoordinator(Network):
         known = self.transient.get(ANY_DEVICE) == WELL_KNOWN_KEY and not policy & INSTALL_CODE_ONLY
         return bool(policy & ALLOW_JOINS) and (own or known)
 
-    def arrived(self, device):
-        self.callback(0x0024, u16(device.nwk) + u64(device.ieee) + b"\x01\x00" + u16(0))
+    def arrived(self, device, rejoin=False):
+        self.callback(0x0024, u16(device.nwk) + u64(device.ieee) + (b"\x00\x03" if rejoin else b"\x01\x00") + u16(0))
 
     def departed(self, device):
         self.callback(0x0024, u16(device.nwk) + u64(device.ieee) + b"\x02\x03" + u16(0))
@@ -417,6 +441,7 @@ class EmberCoordinator(Network):
         return self.status(NOT_FOUND)
 
     def clear_keys(self, reader):
+        self.changes += 1
         return self.status(OK)
 
     def export_link_key(self, reader):
@@ -427,11 +452,11 @@ class EmberCoordinator(Network):
 
     def export_key(self, reader):
         context = reader.take(18)
-        status, key = (OK, self.key) if context[0] == 1 and self.key else (NOT_FOUND, bytes(16))
+        status, key = (OK, {1: self.key, 2: bytes(16)}[context[0]]) if context[0] in (1, 2) and self.key else (NOT_FOUND, bytes(16))
         return key + u32(status) if self.version < FIRST_SL_STATUS_VERSION else u32(status) + key + context
 
     def get_key_info(self, reader):
-        return u32(OK) + bytes([bool(self.key), 0, 0, 0]) + u32(4096)
+        return u32(OK) + bytes([bool(self.key), 0, 0, 0]) + u32(self.counter)
 
     def set_power(self, reader):
         reader.take(1)

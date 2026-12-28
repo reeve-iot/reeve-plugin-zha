@@ -52,7 +52,9 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
 
     public IReadOnlyList<string> AdapterOutput => _adapter!.Output;
 
-    public DirectoryInfo AdapterData => _adapter!.Data;
+    public async Task<IReadOnlyCollection<byte[]>> AdapterFilesAsync() => (await _adapter!.FilesAsync()).Values;
+
+    public async Task<byte[]> AdapterFileAsync(string name) => (await _adapter!.FilesAsync())[name];
 
     public RecordingDeviceEventSink Sink => Host.Services.DeviceEventSink;
 
@@ -68,10 +70,31 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
         await StateAsync<OutletDevice>(Devices.Plug, plug => plug.Power?.Voltage is not null);
     }
 
-    public async Task StartAdapterAsync(string networkKey)
+    public Task StartAdapterAsync(string networkKey) => _adapter is null ? StartAdapterWithoutDataAsync(networkKey) : _adapter.RestartAsync(networkKey);
+
+    public Task NetworkUpAsync() =>
+        UntilAsync(() => AdapterOutput.Any(line => line.Contains("Zigbee network up", StringComparison.Ordinal)) ? this : null, "the network to come up");
+
+    public async Task StartAdapterWithoutDataAsync(string networkKey)
     {
         if (_adapter is not null) await _adapter.DisposeAsync();
         _adapter = AdapterProcess.Start(Coordinator.Port, Host.GatewayUrl, _workload, networkKey, _changed.Raise);
+    }
+
+    public async Task UseCoordinatorAsync(string kind)
+    {
+        await _adapter!.DisposeAsync();
+        _adapter = null;
+        await Coordinator.DisposeAsync();
+        Coordinator = await SimulatedCoordinator.StartAsync(CancellationToken.None, kind);
+        await StartAdapterAsync(NetworkKey);
+    }
+
+    public async Task ExchangeCoordinatorAsync(string kind, string networkKey)
+    {
+        await Coordinator.DisposeAsync();
+        Coordinator = await SimulatedCoordinator.StartAsync(CancellationToken.None, kind);
+        await _adapter!.RestartAsync(networkKey, Coordinator.Port);
     }
 
     public Task RestartAdapterAsync() => _adapter!.RestartAsync();
@@ -123,6 +146,12 @@ public sealed class ZigbeeSimulation : IAsyncLifetime
     public Task AvailabilityAsync(string ieee, bool online) =>
         UntilAsync(() => Sink.AvailabilityChanges.LastOrDefault(change => change.DeviceSourceId == SourceId(ieee)) is { } change && change.Online == online ? change : null,
             $"{ieee} to be {(online ? "online" : "offline")}");
+
+    public Task ReturnedAsync(string ieee, int times) => UntilAsync(() =>
+    {
+        var changes = Sink.AvailabilityChanges.Where(change => change.DeviceSourceId == SourceId(ieee)).ToList();
+        return changes.Count(change => !change.Online) == times && changes[^1].Online ? changes : null;
+    }, $"{ieee} to return for the {times}. time");
 
     public Task<PluginHealthReport> HealthAsync(PluginHealthStatus status, string containing = "") =>
         UntilAsync(() => Host.Plugin.GetHealth() is { } health && health.Status == status && health.Message!.Contains(containing, StringComparison.Ordinal) ? health : null,

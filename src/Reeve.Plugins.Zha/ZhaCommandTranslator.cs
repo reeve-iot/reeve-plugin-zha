@@ -75,6 +75,14 @@ internal static class ZhaCommandTranslator
                 : ColorConversion.ToXy(color.Red, color.Green, color.Blue);
             steps.Add(Command(Endpoint(profile, ZhaReadings.ColorX), ZhaClusters.Color, "move_to_color", ToWire(x), ToWire(y), Immediately));
         }
+        if (profile.Has(ZhaReadings.ColorHue) && reader.GetColor("light.color") is { } wanted)
+        {
+            var (hue, saturation) = wanted is { Model: ColorModel.HueSaturation, Hue: { } givenHue, Saturation: { } givenSaturation }
+                ? (givenHue, givenSaturation)
+                : ColorConversion.ToHue(wanted.Red, wanted.Green, wanted.Blue);
+            steps.Add(Command(Endpoint(profile, ZhaReadings.ColorHue), ZhaClusters.Color, "move_to_hue_and_saturation",
+                Math.Round(Math.Clamp(hue, 0, 360) * 254 / 360), Math.Round(Math.Clamp(saturation, 0, 100) * 254 / 100), Immediately));
+        }
         return steps;
     }
 

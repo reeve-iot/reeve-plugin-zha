@@ -55,9 +55,10 @@ internal sealed class TraitStore
         if (!File.Exists(_path)) return [];
         try
         {
-            return JsonSerializer.Deserialize(File.ReadAllText(_path), ZhaAdapterJson.Default.DictionaryStringLearnedTraits) ?? [];
+            var stored = JsonSerializer.Deserialize(File.ReadAllText(_path), ZhaAdapterJson.Default.DictionaryStringLearnedTraits) ?? [];
+            return stored.Where(entry => entry.Value is { Clusters: not null, Values: not null }).ToDictionary();
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning(ex, "{Path} cannot be read; the adapter asks the devices again", _path);
             return [];

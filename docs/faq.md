@@ -7,7 +7,8 @@ That plugin connects Reeve to a Zigbee2MQTT that you run, with an MQTT broker. H
 Yes, with two coordinators and two networks. One coordinator serves one program.
 
 **How do I move from Zigbee2MQTT or ZHA?**
-Reset the coordinator with its own tool or use a second one, then pair the devices with Reeve. See
+Use a second coordinator, or erase the network of the present one with its own tool, after which its devices stop working.
+Then pair the devices with Reeve. See
 [the network key](operations/README.md#the-network-key).
 
 **Is this Home Assistant's ZHA?**

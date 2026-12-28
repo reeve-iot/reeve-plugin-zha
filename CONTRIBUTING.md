@@ -65,6 +65,8 @@ for coordinator in z-stack ember-7 ember-8; do
 done
 ```
 
+`ZIGBEE_WATCH_SECONDS` sets how often the radio process asks the coordinator for a sign of life; the suite shortens it.
+
 To test an image, name it in `ZHA_ADAPTER_IMAGE`:
 
 ```bash

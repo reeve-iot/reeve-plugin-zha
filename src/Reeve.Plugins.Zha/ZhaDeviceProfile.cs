@@ -40,20 +40,20 @@ internal sealed class ZhaDeviceProfile
     private readonly IReadOnlyList<BoundReading> _readings;
     private readonly Dictionary<string, BoundReading> _byKey;
 
-    private ZhaDeviceProfile(ZhaDevice device, string sourceId)
+    private ZhaDeviceProfile(ZhaDevice device, string sourceId, string? name)
     {
         _device = device;
         Tuya = TuyaReadings.ModelOf(device);
         _readings = Bind(device);
         _byKey = _readings.ToDictionary(reading => reading.Key, StringComparer.Ordinal);
-        Description = Describe(sourceId, ZhaDevices.NameOf(device));
+        Description = Describe(sourceId, name ?? ZhaDevices.NameOf(device));
     }
 
     public ZhaDevice Device => _device;
 
     public TypedDiscoveredDevice Description { get; }
 
-    public static ZhaDeviceProfile Of(ZhaDevice device, string sourceId) => new(device, sourceId);
+    public static ZhaDeviceProfile Of(ZhaDevice device, string sourceId, string? name = null) => new(device, sourceId, name);
 
     public int? EndpointOf(string key) => _byKey.TryGetValue(key, out var reading) ? reading.Endpoint : null;
 
@@ -136,7 +136,7 @@ internal sealed class ZhaDeviceProfile
             new DiscoveredToggleFeature(State, "State", IsControllable: true),
             Number(Brightness, controllable: true),
             temperature,
-            Has(ColorX) ? new DiscoveredColorFeature(ColorRed, ColorGreen, ColorBlue, "Color", IsControllable: true) : null,
+            Has(ColorX) || Has(ColorHue) ? new DiscoveredColorFeature(ColorRed, ColorGreen, ColorBlue, "Color", IsControllable: true) : null,
             UnmappedProperties: Others());
     }
 
@@ -261,6 +261,10 @@ internal sealed class ZhaDeviceProfile
                 var relays = relay.Channels.Where(channel => values.Flag(channel.StateKey) is not null)
                     .Select(channel => new SwitchChannel(channel.Index, values.Flag(channel.StateKey)!.Value, channel.Name)).ToList();
                 return relays.Count == 0 ? null : new SwitchDevice(id, source, name, online, at, relays, UnmappedProperties: Others(relay, values));
+            case DiscoveredSceneControllerDevice remote:
+                return values[Battery] is null && values.Flag(BatteryLow) is null
+                    ? null
+                    : new SceneControllerDevice(id, source, name, online, at, Others(remote, values), values[Battery], values.Flag(BatteryLow));
             case DiscoveredValveDevice valve:
                 return values.Flag(Open) is { } open
                     ? new ValveDevice(id, source, name, online, at, open, BatteryLow: values.Flag(BatteryLow), UnmappedProperties: Others(valve, values))
@@ -295,6 +299,11 @@ internal sealed class ZhaDeviceProfile
 
     private static ColorValue? ReadColor(Values values)
     {
+        if (values[ColorHue] is { } hue && values[ColorSaturation] is { } saturation)
+        {
+            var shown = ColorConversion.FromHue(hue, saturation);
+            return new ColorValue(shown.Red, shown.Green, shown.Blue, ColorModel.HueSaturation, Hue: hue, Saturation: saturation);
+        }
         if (values[ColorX] is not { } x || values[ColorY] is not { } y) return null;
         var (red, green, blue) = ColorConversion.ToRgb(x, y);
         return new ColorValue(red, green, blue, ColorModel.Xy, X: x, Y: y);
