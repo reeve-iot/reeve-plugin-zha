@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-28
+
 ### Added
 
 - Zigbee networks on Silicon Labs and Texas Instruments coordinators, on USB or in the network, run by an
